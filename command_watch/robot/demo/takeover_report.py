@@ -24,12 +24,16 @@ def kinds(found):
 
 for kind, where in (
     ("lan", "another machine"),
+    ("early", "another machine, right after the watcher started"),
     ("bridge", "another container on the same bridge"),
     ("freed", "a new container on the same bridge that may get the freed address"),
     ("same", "the same machine"),
 ):
     tried, caught, other = 0, [], []
     for path in sorted(root.glob(f"{kind}*.actions.jsonl")):
+        if not (root / path.name.replace("actions", "events")).exists():
+            print(f"{path.name}: this run did not finish and is left out")
+            continue
         found = opened(path.name.split(".")[0])
         for a in read(path):
             tried += 1

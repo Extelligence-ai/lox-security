@@ -101,6 +101,7 @@ So the decision, made once for each new publisher with an approved name:
 | Another address | `replaced_publisher`, high confidence |
 | Another address, both on one container bridge | Low: containers can swap addresses when several start again |
 | Same address, but away for longer than that | Low. Not raised if the whole robot was out of sight in between |
+| The earlier one was gone before its address was heard, seconds after the watcher started | Low, and later differences too, because nobody knows which of the two was the usual one. Quiet if Fast DDS's own machine number is the same in both IDs |
 | No announcement within `origin_grace_s` (10 s), though the earlier one had one | Low |
 
 - **The usual address** is the first one seen for that name since the watcher started, or the first `count` ones. The taker's

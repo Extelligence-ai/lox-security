@@ -87,7 +87,7 @@ and the delivery to a fleet were not run.
 
 ## Taking the approved name (29 December 2026)
 
-`demo/takeover.sh OUTPUT_DIR`, run three times on the same laptop (load average 2 to 5), eleven simulated robots at once. A takeover
+`demo/takeover.sh OUTPUT_DIR` with `ROUNDS=6`, run three times on the same laptop (load average 2 to 5), eleven simulated robots at once. A takeover
 is: kill the approved node, then start a program with its name that drives the robot for 1.5 s. "Another machine"
 is a container with an address of its own on a macvlan network, not a second computer. Output of the third run, shortened:
 
@@ -115,6 +115,24 @@ containers restarts: 13, findings: none; noted as ordinary: 13 {'said_goodbye': 
 
 No restart gave a high-confidence finding. With 159 restarts and none, the true rate could still be about 2%.
 A name that returns after more than a minute was tested only in the unit tests.
+
+**A mistake found under heavy load, and its fix.** In a later run at a load average above 200, 8 of 16 takeovers from another machine and
+4 of 8 on the bridge were missed. The real node had been killed within seconds of the watcher's start, before its address was heard. The
+watcher took the impostor's address as the usual one, and then reported the real node. Now such a replacement is itself
+reported with low confidence, and an address learnt that way never leads to a high-confidence finding. A fourth run with the fix (load average 40 to 115)
+added this case as "right after the watcher started":
+
+```
+takeover from another machine: 16 tried, 16 caught: {'replaced_publisher, high': 16}; other: none
+takeover from another machine, right after the watcher started: 4 tried, 4 caught: {'replaced_publisher, high': 3, 'replaced_publisher, low': 1}; other: {'replaced_publisher, low': 1}
+takeover from another container on the same bridge: 8 tried, 8 caught: {'replaced_publisher, low': 8}; other: none
+clean restarts: 20, findings: none; noted as ordinary: 20 {'said_goodbye': 20}
+crash restarts: 20, findings: none; noted as ordinary: 20 {'is_still_listed': 20}
+containers restarts: 13, findings: {'replaced_publisher, low': 1}; noted as ordinary: 12 {'said_goodbye': 8, 'is_still_listed': 4}
+```
+
+The one "other" finding was about the killed node, which was still listed; that is fixed too, with a unit test. The one
+container finding is again a swapped address after stopping and starting several.
 
 `demo/measure.sh` was run again with this version: 60 of 60 attacks caught (median 155 ms), 0 false findings in 20 clean and
 20 crash restarts. The impostor beside the real node is now reported by `replaced_publisher` after 0.1 s (low confidence,

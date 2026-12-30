@@ -55,6 +55,12 @@ class _Finding:
     unobserved: bool = False
 
 
+def _same_machine_number(a, b):
+    """Fast DDS puts a number made from the machine's addresses in bytes 2 and 3 of its IDs. It is the program's own
+    word, so it is only used when the address of one of the two was never heard."""
+    return a[:4] == "010f" and a[:8] == b[:8]
+
+
 class Engine:
     def __init__(self, policy, wall, origin=lambda gid: None):
         """``wall`` turns the caller's monotonic time into the timestamp written out. ``origin`` gives the
@@ -64,6 +70,7 @@ class Engine:
         self.looked = {t: None for t in policy.topics}
         self.brief = {t: {} for t in policy.topics}  # left unnamed since the last look, beside every approved one
         self.usual = {t: {} for t in policy.topics}  # approved name -> the origins it was first seen from
+        self.doubted = set()  # (topic, name) whose usual origin was only learnt from a replacement
         self.latest = {
             t: {} for t in policy.topics
         }  # approved name -> its newest (first seen, endpoint ID), and when the name was last seen
@@ -168,20 +175,14 @@ class Engine:
         brief.clear()
         for gone in seen.keys() - {e.gid for e in endpoints}:
             s = seen.pop(gone)
+            if s.name in self.policy.topics[topic] and s.verdict is None and s.before:
+                notes.append(self._note(now, topic, gone, s, f"{s.name} on {topic} left before its address was known"))
             if s.name is None and (UNIDENTIFIED, topic, gone, "high") not in self.open:
                 if s.clean is not None and self._all_present(topic, endpoints):
                     brief[gone] = s
                     continue
                 notes.append(
-                    {
-                        "kind": "note",
-                        "robot": self.policy.robot,
-                        "topic": topic,
-                        "endpoint": gone,
-                        "time_unix": self.wall(now),
-                        "first_seen_unix": s.at,
-                        "message": f"{self.policy.robot}: a publisher on {topic} left before its node name was known",
-                    }
+                    self._note(now, topic, gone, s, f"a publisher on {topic} left before its node name was known")
                 )
         for e in endpoints:
             s = seen.setdefault(e.gid, _Seen(now, self.wall(now), self.looked[topic], e.type))
@@ -191,10 +192,12 @@ class Engine:
         for gid, s in seen.items():
             if s.name in self.policy.topics[topic]:
                 usual, origin = self.usual[topic].setdefault(s.name, []), self.origin(gid)
-                if not usual and not s.verdict and origin and origin.where:
-                    usual.append(origin)
                 if s.verdict is None:
                     self._compare(now, topic, gid, s, notes)
+                if not usual and s.verdict == () and origin and origin.where:  # heard late
+                    usual.append(origin)
+                    if s.before:
+                        self.doubted.add((topic, s.name))
                 newest = max((s.first, gid), self.latest[topic].get(s.name, (s.first, gid)))
                 self.latest[topic][s.name] = (*newest[:2], now)
         self.looked[topic] = now
@@ -217,7 +220,13 @@ class Engine:
         if not where and now - s.first < self.s["origin_grace_s"]:
             return  # its announcement may still arrive
         confidence, what, unsure = "low", [], []
-        if where and not any(where & u.where for u in usual):
+        doubt = "the first program of this name was gone before its address was known"
+        if where and not usual and s.before and not _same_machine_number(gid, s.before[1]):
+            usual.append(origin)
+            self.doubted.add((topic, s.name))
+            what.append(f"from {', '.join(sorted(where))}, which cannot be compared with the earlier one")
+            unsure.append(doubt)
+        elif where and not any(where & u.where for u in usual):
             if len(usual) < self.policy.topics[topic][s.name]:
                 usual.append(origin)
             else:
@@ -225,9 +234,11 @@ class Engine:
                 what.append(f"from another address ({', '.join(sorted(where))}; before, {before})")
                 if origin.network and any(origin.network == u.network for u in usual):
                     unsure.append("containers on one network can swap addresses when several restart")
+                elif (topic, s.name) in self.doubted:
+                    unsure.append(doubt)
                 else:
                     confidence = "high"
-        elif not where and usual:
+        elif not where and usual and s.before:
             what.append("without showing which address it comes from, as the earlier one did")
             unsure.append("its announcements may have been lost")
         away = s.first - s.before[2] if s.before else 0.0
@@ -237,20 +248,23 @@ class Engine:
         s.verdict = (confidence, " and ".join(what), "; ".join(unsure) if confidence == "low" else "") if what else ()
         if s.before and not what:
             left = self._how_it_left(topic, s)
-            notes.append(
-                {
-                    "kind": "note",
-                    "robot": self.policy.robot,
-                    "topic": topic,
-                    "endpoint": gid,
-                    "time_unix": self.wall(now),
-                    "first_seen_unix": s.at,
-                    "replacement": self._evidence(topic, gid, s),
-                    "message": f"{self.policy.robot}: {s.name} on {topic} was replaced in what looks like an ordinary "
-                    f"restart (the earlier one {left.replace('_', ' ')}); a program on the same machine that took its "
-                    "name would look the same",
-                }
+            words = (
+                f"{s.name} on {topic} was replaced in what looks like an ordinary restart (the earlier one "
+                f"{left.replace('_', ' ')}); a program on the same machine that took its name would look the same"
             )
+            notes.append(self._note(now, topic, gid, s, words, replacement=self._evidence(topic, gid, s)))
+
+    def _note(self, now, topic, gid, s, words, **more):
+        return {
+            "kind": "note",
+            "robot": self.policy.robot,
+            "topic": topic,
+            "endpoint": gid,
+            "time_unix": self.wall(now),
+            "first_seen_unix": s.at,
+            **more,
+            "message": f"{self.policy.robot}: {words}",
+        }
 
     def _how_it_left(self, topic, s):
         old = self.origin(s.before[1])

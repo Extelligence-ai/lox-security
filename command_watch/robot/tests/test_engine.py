@@ -354,7 +354,7 @@ def test_crash_restart_whose_new_copy_is_named_before_it_dies_is_quiet():
     s.pubs["copy"] = OK
     s.run(0.3)
     del s.pubs["copy"]
-    assert s.run(18) == []
+    assert s.findings(18) == []
 
 
 def test_unidentified_finding_does_not_also_leave_a_note():
@@ -463,3 +463,40 @@ def test_machine_with_several_addresses_matches_by_any_of_them():
     s = restart("10.0.0.5")
     s.origins["new"].where.add("192.168.1.2")
     assert s.findings(30) == []
+
+
+def killed_before_its_address_was_heard(old="ok1", new="new"):
+    """The real one dies seconds after the watcher started, and a program on another machine takes its name."""
+    s = Sim()
+    s.pubs = {old: OK}
+    s.run(2)
+    s.pubs = {new: OK}
+    s.origins[new] = Origin({"10.0.0.9"})
+    return s
+
+
+def test_a_taker_does_not_become_the_usual_one_unnoticed():
+    """Found in a measurement under heavy load: the taker was only noted, and then the real one was reported."""
+    s = killed_before_its_address_was_heard()
+    f = s.findings(1)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "low"
+    assert f[0]["low_confidence_reason"] == "the first program of this name was gone before its address was known"
+    s.pubs, s.origins["ok2"] = {"ok2": OK}, Origin({"10.0.0.5"})
+    back = s.findings(1)  # we cannot know which of the two is the real one, so this is not high either
+    assert [f["confidence"] for f in back] == [] or {f["confidence"] for f in back} == {"low"}
+
+
+def test_an_early_restart_on_the_same_machine_is_quiet_with_fast_dds():
+    s = killed_before_its_address_was_heard("010f32a71c00b057" + "0" * 16, "010f32a73a0027e2" + "0" * 16)
+    s.pubs["010f32a71c00b057" + "0" * 16] = OK  # the killed one stays listed for a while
+    assert s.findings(30) == []
+    s.pubs, s.origins["bad"] = {"bad": OK}, Origin({"10.0.0.7"})
+    assert [f["confidence"] for f in s.findings(1)] == ["high"]
+
+
+def test_a_replacement_that_leaves_before_its_address_is_known_is_noted():
+    s = restart(None)
+    s.run(1)
+    del s.pubs["new"]
+    out = s.run(1)
+    assert [x["kind"] for x in out] == ["note"] and "left before its address was known" in out[0]["message"]
