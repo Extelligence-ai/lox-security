@@ -3,8 +3,8 @@
 Tells you who can command your ROS 2 robot, and whether it moved after someone unexpected appeared.
 Detect only: it never sends a command and never blocks one. What it can and cannot catch is in
 [DESIGN.md](DESIGN.md); read it before relying on this. In short: **node names can be forged**. An
-intruder who takes an approved name is reported if it comes from another machine, but not if it runs on the same machine
-soon after the real node stopped. Only ROS 2 security (SROS 2) prevents forged names.
+intruder who takes an approved name is reported if it comes from another machine, or from another program where the watcher can see
+processes, but not if it copies everything the watcher can check. Only ROS 2 security (SROS 2) prevents forged names.
 
 Needs ROS 2 with Python (`rclpy`, `nav_msgs`, `std_msgs`) and PyYAML, all part of a ROS 2 install. Run and
 tested on Jazzy with Fast DDS. Run these from this directory, in a sourced ROS 2 shell on the robot's network:
@@ -71,7 +71,7 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 ## Demo and measurements
 
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
-container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name; results are in [RESULTS.md](RESULTS.md).
+container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes); results are in [RESULTS.md](RESULTS.md).
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
 
@@ -84,12 +84,22 @@ topics:
   /cmd_vel:
     - node: /collision_monitor
       count: 1               # publishers allowed at once under this name
+      origin:                # optional: where it may come from; `learn` proposes it
+        address: [local]     # local (the watcher's own machine), IPv4 addresses or networks such as 172.18.0.0/16
+        program: /opt/ros/jazzy/lib/nav2_collision_monitor/collision_monitor
+        uid: 1000            # program and uid can only be checked on the watcher's own machine
 motion:                      # optional; without it motion is "unknown"
   topic: /odom               # nav_msgs/Odometry
 settings:                    # optional; defaults are in lox_command_watch/policy.py
   restart_grace_s: 30        # keep above your DDS lease
   restart_window_s: 60       # an approved name that was away for longer is reported when it returns
 ```
+
+Run `learn` and `watch` in the same place and with the same rights, because `local`, `program` and `uid` are as seen from
+there. To see programs from a container, start it with `--network host --pid host`, and as root with `--cap-add SYS_PTRACE` if
+the robot runs as other users. For a container on a bridge network, `learn` proposes the whole network, because addresses
+there can change; a fixed address is stricter. What stays the same over restarts: [DESIGN.md](DESIGN.md#where-a-publisher-runs).
+Lists without `origin` work as before.
 
 List each topic in the chain (for example `/cmd_vel_nav`, `/cmd_vel_smoothed`, `/cmd_vel`). A command sent
 into an earlier one comes out of the approved node and looks legitimate.
@@ -105,13 +115,17 @@ and a one-sentence `message`. `event` is `opened`, then `motion` if motion follo
 all three share a `finding_id`. "Motion followed" is about timing. It does not show who caused it.
 
 `confidence` is `high` or `low`. When it is `low`, the message starts with `LOW CONFIDENCE` and
-`low_confidence_reason` says why. There are two cases:
+`low_confidence_reason` says why. There are three cases:
 
 - `unidentified_publisher`: a publisher left before saying which node it is, while every approved one was present. It could
   be a stranger that left within about a second, or an approved node's replacement that died right after a crash. It gets
   no `motion` event because it has already left. If an approved publisher was away, it is only a `note`.
 - `replaced_publisher`: an approved name came back in an unusual way that a restart can also cause: with another address on
-  the same container bridge, more than `restart_window_s` after it was last seen, or without showing its address. From another machine it is `high`.
+  the same container bridge, more than `restart_window_s` after it was last seen, or without showing its address. From another machine, or as another program or user, it is `high`.
+- `unapproved_origin`: the list says where the node may run, but the watcher could not see it. When it saw a wrong value, it
+  is `high`.
+
+`publisher.origin` has the `addresses`, `program` and `uid` that were seen (`null` if not seen).
 
 A `replaced_publisher` finding has a `replacement` part with the evidence: `addresses`, `usual_addresses` (`local` is
 this machine), `previous_endpoint`, `seconds_away`, and in `previous` how the earlier one left: `said_goodbye`, `went_silent`,

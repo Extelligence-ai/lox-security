@@ -32,8 +32,12 @@ RULES = {
     ),
     "replaced_publisher": (
         "a new program that took over an approved name",
-        "It uses an approved name but came from another network address than the approved program did before. An "
+        "It uses an approved name but came from another network address, program file or user than the approved program did before. An "
         "ordinary restart does not look like this.",
+    ),
+    "unapproved_origin": (
+        "a program using an approved name from a place that is not approved",
+        "It uses an approved name, but its network address, program file or user is not the one the owner approved.",
     ),
 }
 LEFT = "a program that left before saying which one it is"
@@ -49,6 +53,11 @@ LOW = {
         "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that "
         "took the name while the approved program was away, or the approved program itself, started again later than "
         "usual or with a new address.",
+    ),
+    "unapproved_origin": (
+        "a program using an approved name whose origin could not be seen",
+        "Confidence is low because Lox could not see where this program runs, and the owner approved only one place. It "
+        "may be the approved program.",
     ),
 }
 MOTION = {
@@ -499,6 +508,8 @@ class Answers:
                     "duplicate_approved_name": "Check whether an old copy of the approved program did not stop.",
                     "replaced_publisher": "Look up which machine has the new address in the finding. If the approved "
                     "program was moved there on purpose, restart Lox Command Watch so that it learns the new address.",
+                    "unapproved_origin": "Compare where it ran, in the finding, with the owner's approved list. If the "
+                    "program was moved or updated on purpose, its owner can change the list.",
                 }.get(f.rule, "Find out which machine it runs on: ordinary robot programs give a name.")
             )
             steps.append("To stop forged names, plan for ROS 2 security (SROS 2). Lox only detects.")

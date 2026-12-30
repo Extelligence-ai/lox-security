@@ -17,6 +17,8 @@ import socket
 import struct
 from dataclasses import dataclass, field
 
+from .process import owner
+
 GROUP = "239.255.0.1"
 LOCAL = "local"  # one of this machine's own addresses
 MAX_PROGRAMS = 1000
@@ -32,6 +34,21 @@ class Origin:
     where: set = field(default_factory=set)  # sender addresses, with this machine's own written as LOCAL
     network: str | None = None  # the container network the address belongs to, if we can tell
     goodbye: bool = False  # it announced that it was leaving
+    uid: int | None = None  # the user it runs as and its program file, only if it runs on this machine
+    program: str | None = None
+    tries: int = 0
+
+    def words(self):
+        """Where it comes from, for a person."""
+        if not self.where:
+            return "an unknown address"
+        text = " and ".join("this machine" if w == LOCAL else w for w in sorted(self.where))
+        about = [f"program {self.program}"] if self.program else []
+        about += [f"user {self.uid}"] if self.uid is not None else []
+        return text + (f" ({', '.join(about)})" if about else "")
+
+    def record(self):
+        return {"addresses": sorted(self.where), "program": self.program, "uid": self.uid}
 
 
 def parse(packet):
@@ -87,12 +104,12 @@ class Discovery:
         """Take in what has arrived since the last look."""
         for _ in range(0 if self.error else MAX_PACKETS):
             try:
-                packet, (address, _port) = self.sock.recvfrom(65535)
+                packet, (address, port) = self.sock.recvfrom(65535)
             except OSError:  # nothing more, or a network error that the next look will meet again
                 return
-            self.heard(packet, address)
+            self.heard(packet, address, port)
 
-    def heard(self, packet, address):
+    def heard(self, packet, address, port):
         found = parse(packet)
         if found is None:
             return
@@ -107,6 +124,9 @@ class Discovery:
             origin.where.add(where)
             if where != LOCAL:
                 origin.network = container_network(address)
+        if where == LOCAL and origin.program is None and not leaving and origin.tries < 3:
+            origin.tries += 1  # looking through every process costs time, so not for each announcement
+            origin.uid, origin.program = owner(address, port) or (origin.uid, None)
 
     def origin(self, gid):
         return self.programs.get(gid[:24])

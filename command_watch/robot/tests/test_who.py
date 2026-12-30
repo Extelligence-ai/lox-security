@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from lox_command_watch.discovery import Origin
 from lox_command_watch.engine import Endpoint
 from lox_command_watch.who import Gather, classify, render
 
@@ -84,3 +85,13 @@ def test_hostile_names_cannot_control_the_terminal():
     look(g, 1.0, {"a": "/x\x1b[2J\n/cmd_vel is safe"})
     text = render(g.report(5.0, domain="0", time_unix=1.0))
     assert "\x1b" not in text and "\n/cmd_vel is safe" not in text
+
+
+def test_shows_where_each_publisher_comes_from():
+    g = Gather(0.0, {"a": Origin({"local"}, program="/opt/nav", uid=1000), "b": Origin({"10.0.0.9"})}.get)
+    look(g, 1.0, {"a": "/nav", "b": None, "c": "/quiet"})
+    r = g.report(5.0, domain="0", time_unix=1.0)
+    text = render(r)
+    assert "  - /nav, from this machine (program /opt/nav, user 1000)" in text
+    assert "which node it is, from 10.0.0.9" in text and "  - /quiet\n" in text
+    assert r["topics"][0]["publishers"][0]["origins"] == [{"addresses": ["local"], "program": "/opt/nav", "uid": 1000}]

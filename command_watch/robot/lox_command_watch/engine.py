@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
-REPLACED = "replaced_publisher"
+REPLACED, ORIGIN = "replaced_publisher", "unapproved_origin"
 _WHY_LOW = (
     "it could be a stranger that left within about a second, or an approved node's replacement that died right "
     "after a crash"
@@ -28,7 +28,7 @@ class _Seen:
     type: str
     name: str | None = None
     before: tuple | None = None  # the last publisher of this name before it: (first seen, endpoint ID, name last seen)
-    verdict: tuple | None = None  # is it an ordinary restart? () for yes, (confidence, what, why unsure) for no
+    verdict: tuple | None = None  # is it approved here? () for yes, (rule, confidence, what, why unsure) for no
 
 
 @dataclass
@@ -46,6 +46,7 @@ class _Finding:
     unsure: str = ""  # why the confidence is low
     left: bool = False  # it had already left when it was reported
     evidence: dict | None = None
+    origin: dict | None = None
     endpoints: dict = field(default_factory=dict)  # gid -> first-seen timestamp
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     motion: str = "not_seen"
@@ -59,6 +60,11 @@ def _same_machine_number(a, b):
     """Fast DDS puts a number made from the machine's addresses in bytes 2 and 3 of its IDs. It is the program's own
     word, so it is only used when the address of one of the two was never heard."""
     return a[:4] == "010f" and a[:8] == b[:8]
+
+
+def _same_program(a, b):
+    """False only when both are known and differ."""
+    return all(None in (x, y) or x == y for x, y in ((a.program, b.program), (a.uid, b.uid)))
 
 
 class Engine:
@@ -150,7 +156,12 @@ class Engine:
             for gid, s in seen.items():
                 by_name.setdefault(s.name, []).append(gid)
             commanders[topic] = [
-                {"node": n, "approved": n in self.policy.topics[topic], "endpoints": g}
+                {
+                    "node": n,
+                    "approved": n in self.policy.topics[topic],
+                    "endpoints": g,
+                    "origins": [o.record() if (o := self.origin(x)) else None for x in g],
+                }
                 for n, g in sorted(by_name.items(), key=lambda x: x[0] or "")
             ]
         return {
@@ -192,7 +203,7 @@ class Engine:
         for gid, s in seen.items():
             if s.name in self.policy.topics[topic]:
                 usual, origin = self.usual[topic].setdefault(s.name, []), self.origin(gid)
-                if s.verdict is None:
+                if s.verdict is None or s.verdict[:2] == (ORIGIN, "low"):  # what was missing may have arrived
                     self._compare(now, topic, gid, s, notes)
                 if not usual and s.verdict == () and origin and origin.where:  # heard late
                     usual.append(origin)
@@ -210,7 +221,8 @@ class Engine:
         return bool(approved) and all(names.count(n) >= count for n, count in approved.items())
 
     def _compare(self, now, topic, gid, s, notes):
-        """Decide once whether a new publisher with an approved name looks like an ordinary restart of the last one.
+        """Decide once whether a publisher with an approved name comes from where the owner approved it, and if so,
+        whether it looks like an ordinary restart of the last one.
 
         A name is all that DDS lets us compare without security, so this uses what surrounds it: which machine it
         comes from and how long the name was away. Anything one of the owner's own restarts can also do is "low".
@@ -219,9 +231,17 @@ class Engine:
         where = origin.where if origin else set()
         if not where and now - s.first < self.s["origin_grace_s"]:
             return  # its announcement may still arrive
+        allowed = self.policy.origins.get(topic, {}).get(s.name)
+        wrong = allowed and allowed.refuse(origin)
+        if wrong and wrong[1] and now - s.first < self.s["origin_grace_s"]:
+            return  # the program may still be found
+        if wrong:
+            s.verdict = (ORIGIN, "low" if wrong[1] else "high", *wrong)
+            return
         confidence, what, unsure = "low", [], []
         doubt = "the first program of this name was gone before its address was known"
-        if where and not usual and s.before and not _same_machine_number(gid, s.before[1]):
+        known_place = (allowed and allowed.addresses) or (s.before and _same_machine_number(gid, s.before[1]))
+        if where and not usual and s.before and not known_place:
             usual.append(origin)
             self.doubted.add((topic, s.name))
             what.append(f"from {', '.join(sorted(where))}, which cannot be compared with the earlier one")
@@ -238,6 +258,13 @@ class Engine:
                     unsure.append(doubt)
                 else:
                     confidence = "high"
+        elif where and usual and not any(_same_program(origin, u) for u in usual if where & u.where):
+            before = next(u for u in usual if where & u.where)
+            what.append(f"from {origin.words()} while the earlier one was from {before.words()}")
+            if (topic, s.name) in self.doubted:
+                unsure.append(doubt)
+            else:
+                confidence = "high"
         elif not where and usual and s.before:
             what.append("without showing which address it comes from, as the earlier one did")
             unsure.append("its announcements may have been lost")
@@ -245,7 +272,8 @@ class Engine:
         if away > self.s["restart_window_s"] and self.deaf.get(topic, -1.0) < s.before[2]:
             what.append(f"after the name was away for {away:.0f} s")
             unsure.append("the approved program may just have been started again later than usual")
-        s.verdict = (confidence, " and ".join(what), "; ".join(unsure) if confidence == "low" else "") if what else ()
+        unsure = "; ".join(unsure) if confidence == "low" else ""
+        s.verdict = (REPLACED, confidence, " and ".join(what), unsure) if what else ()
         if s.before and not what:
             left = self._how_it_left(topic, s)
             words = (
@@ -299,7 +327,7 @@ class Engine:
                 bad.setdefault((UNAPPROVED, topic, s.name, "high"), {})[gid] = s
                 continue
             if s.verdict and s.name in self.policy.topics[topic]:
-                bad.setdefault((REPLACED, topic, s.name, s.verdict[0]), {})[gid] = s
+                bad.setdefault((s.verdict[0], topic, s.name, s.verdict[1]), {})[gid] = s
             if s.name and age > self.s["restart_grace_s"]:
                 settled.setdefault(s.name, {})[gid] = s
         for name, publishers in settled.items():
@@ -311,7 +339,7 @@ class Engine:
         rule, topic, identity, confidence = key
         gid, s = max(publishers.items(), key=lambda x: x[1].first)  # the newest is the news
         left = rule == UNIDENTIFIED and confidence == "low"
-        _, what, unsure = s.verdict if rule == REPLACED else ("", "", _WHY_LOW if left else "")
+        what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN) else ("", _WHY_LOW if left else "")
         return _Finding(
             rule,
             topic,
@@ -326,6 +354,7 @@ class Engine:
             unsure,
             left,
             self._evidence(topic, gid, s) if rule == REPLACED else None,
+            origin.record() if (origin := self.origin(gid)) else None,
             peak=self.speed if self.moving else (0.0, 0.0),
         )
 
@@ -367,15 +396,16 @@ class Engine:
             UNIDENTIFIED: "a publisher that does not say which node it is",
             DUPLICATE: f"more publishers named {f.name} than approved (one may be an impostor)",
             REPLACED: f"a new publisher named {f.name}, {f.what},",
+            ORIGIN: f"a publisher named {f.name}, {f.what},",
         }[f.rule]
         what = {"opened": "can command", "motion": "can command", "closed": "no longer seen on"}[event]
         message = f"{who} {what} {f.topic}; {words}"
         if f.left:
             closed = " (report closed)" if event == "closed" else ""
             message = f"a publisher on {f.topic} left before saying which node it is{closed}; {f.unsure}; {words}"
-        elif f.rule == REPLACED:
-            doubt = f.unsure or "an ordinary restart does not look like this"
-            message = f"{who} {what} {f.topic}; {doubt}; {words}"
+        elif f.rule in (REPLACED, ORIGIN):
+            doubt = f.unsure or ("an ordinary restart does not look like this" if f.rule == REPLACED else "")
+            message = f"{who} {what} {f.topic}; {doubt + '; ' if doubt else ''}{words}"
         if f.confidence == "low":
             message = f"LOW CONFIDENCE: {message}"
         found = {
@@ -400,6 +430,8 @@ class Engine:
             "motion": motion,
             "message": f"{self.policy.robot}: {message}",
         }
+        if f.origin:
+            found["publisher"]["origin"] = f.origin
         if f.unsure:
             found["low_confidence_reason"] = f.unsure
         if f.evidence:

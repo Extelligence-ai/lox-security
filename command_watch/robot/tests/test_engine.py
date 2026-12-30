@@ -10,13 +10,13 @@ OK = "/collision_monitor"
 class Sim:
     """Polls every 0.1 s, with odometry, until told otherwise."""
 
-    def __init__(self, count=1, **settings):
+    def __init__(self, count=1, origin=None, **settings):
         self.e = Engine(
             parse_policy(
                 {
                     "robot": "r1",
                     "approved_by": "Sam",
-                    "topics": {"/cmd_vel": [{"node": OK, "count": count}]},
+                    "topics": {"/cmd_vel": [{"node": OK, "count": count, "origin": origin}]},
                     "motion": {"topic": "/odom"},
                     "settings": settings,
                 }
@@ -500,3 +500,56 @@ def test_a_replacement_that_leaves_before_its_address_is_known_is_noted():
     del s.pubs["new"]
     out = s.run(1)
     assert [x["kind"] for x in out] == ["note"] and "left before its address was known" in out[0]["message"]
+
+
+def test_another_program_or_user_on_the_same_machine_is_reported():
+    for change in ({"program": "/tmp/rogue"}, {"uid": 1001}):
+        s = Sim()
+        s.origins["ok1"] = Origin({"local"}, program="/opt/nav", uid=1000)
+        s.run(5)
+        s.pubs = {"new": OK}
+        s.origins["new"] = Origin({"local"}, **({"program": "/opt/nav", "uid": 1000} | change))
+        f = s.findings(1)
+        assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "high"
+        assert "the earlier one was from this machine (program /opt/nav, user 1000)" in f[0]["message"]
+        assert f[0]["publisher"]["origin"]["addresses"] == ["local"]
+
+
+HERE = {"address": ["local", "10.0.0.0/28"], "program": "/opt/nav", "uid": 1000}
+
+
+def test_approved_origin_is_quiet_and_a_wrong_one_is_reported_even_from_the_start():
+    for origin, words in (
+        (Origin({"192.168.1.9"}), "from 192.168.1.9, which is not where it was approved"),
+        (Origin({"local"}, program="/tmp/x", uid=1000), "but program /opt/nav was approved"),
+        (Origin({"local"}, program="/opt/nav", uid=0), "but user 1000 was approved"),
+    ):
+        s = Sim(origin=HERE)
+        s.origins["ok1"] = origin
+        f = s.findings(30)
+        assert events(f) == [("opened", "unapproved_origin")] and f[0]["confidence"] == "high"
+        assert words in f[0]["message"]
+        s.pubs, s.origins["ok2"] = {"ok2": OK}, Origin({"local"}, program="/opt/nav", uid=1000)
+        assert events(s.findings(30)) == [("closed", "unapproved_origin")]  # the wrong one never became the usual one
+
+
+def test_an_origin_that_cannot_be_seen_has_low_confidence_until_it_is():
+    s = Sim(origin=HERE)
+    s.origins["ok1"] = Origin({"local"}, uid=1000)
+    assert s.findings(9) == []
+    f = s.findings(3)
+    assert events(f) == [("opened", "unapproved_origin")] and f[0]["confidence"] == "low"
+    assert f[0]["low_confidence_reason"] == "the watcher could not look up the program"
+    s.origins["ok1"].program = "/opt/nav"
+    assert events(s.findings(10)) == [("closed", "unapproved_origin")]
+    s.origins["ok1"] = None
+    s.pubs, s.origins["x"] = {"x": OK}, None
+    assert "without showing which address" in s.findings(12)[0]["message"]
+
+
+def test_an_approved_container_network_still_notices_a_swap():
+    s = Sim(origin={"address": "10.0.0.0/28"})
+    s.origins["ok1"] = Origin({"10.0.0.5"}, "10.0.0.0/28")
+    s.run(5)
+    s.pubs, s.origins["new"] = {"new": OK}, Origin({"10.0.0.6"}, "10.0.0.0/28")
+    assert [(f["rule"], f["confidence"]) for f in s.findings(2)] == [("replaced_publisher", "low")]
