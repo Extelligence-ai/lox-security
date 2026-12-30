@@ -61,6 +61,10 @@ uv run ruff format --check
 actionlint
 ```
 
+**Agent skill.** `plugin/` is what Claude Code and Codex install, from the same `SKILL.md`. If you change a command, an option, a rule or a
+finding code, change the skill too: `uv run pytest tests` compares them. After any change in `plugin/`, raise `version` in both of
+its `plugin.json` files, or people keep the old copy. `python3 scripts/build_codex_zip.py NEW_FILE.zip` builds the file for OpenAI's directory.
+
 **Checks on a pull request:**
 
 | Check | What it runs |
@@ -74,7 +78,7 @@ actionlint
 
 - Versions follow [semver](https://semver.org). `lox-security` and `lox-bagel` always carry the same one.
 - Set `version` in `pyproject.toml` and `bagel_addon/addon/pyproject.toml`, run `uv lock` in both folders, and change the
-  install commands in the READMEs. Merge that, then push the tag `vX.Y.Z`. The `pypi-publish` workflow tests and builds
+  install commands in the READMEs and in `plugin/skills/ros2-robot-security/SKILL.md`. Merge that, then push the tag `vX.Y.Z`. The `pypi-publish` workflow tests and builds
   again, and waits for a maintainer to approve each of the two packages.
 - A large release goes out as a prerelease first (`X.Y.0b1`, tag `vX.Y.0b1`), with written conditions for ending the beta.
 - A single risky feature is labelled experimental where it is described, with what would end that, instead of holding back

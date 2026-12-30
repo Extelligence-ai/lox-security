@@ -1,0 +1,34 @@
+{
+  "name": "lox-security",
+  "version": "0.1.0",
+  "description": "A skill for Lox: ask who can command your ROS 2 robot, and whether it runs only the software and models its owner approved. Beta, detect only.",
+  "author": {
+    "name": "Extelligence",
+    "url": "https://github.com/Extelligence-ai"
+  },
+  "homepage": "https://github.com/Extelligence-ai/lox-security",
+  "repository": "https://github.com/Extelligence-ai/lox-security",
+  "license": "Apache-2.0",
+  "keywords": ["robotics", "ros2", "security"],
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Lox",
+    "shortDescription": "Security checks for ROS 2",
+    "longDescription": "Lox tells you who can command your ROS 2 robot, whether it moved after someone unexpected appeared, and whether it runs only the software and models its owner signed. This plugin adds one skill that installs the lox-security package from PyPI on the robot after you agree, proposes a list of approved programs for you to review, runs the watcher and the release check, and explains the results. Lox is in beta. It watches and reports; it never blocks, stops or commands a robot. It needs a machine with ROS 2, so it works where Codex can run commands on that machine, not in ChatGPT on the web or mobile.",
+    "developerName": "Extelligence",
+    "websiteURL": "https://github.com/Extelligence-ai/lox-security",
+    "supportURL": "https://github.com/Extelligence-ai/lox-security/issues",
+    "privacyPolicyURL": "https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md",
+    "termsOfServiceURL": "https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md",
+    "category": "Security",
+    "capabilities": ["Show who can command a robot", "Watch for unapproved publishers", "Check a robot against its signed release"],
+    "defaultPrompt": [
+      "Who can move this robot right now?",
+      "Set up Lox to watch who commands this robot.",
+      "Is this robot running only the software we approved?"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

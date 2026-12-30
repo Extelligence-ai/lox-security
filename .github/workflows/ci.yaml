@@ -77,10 +77,36 @@ jobs:
         with: {version: "0.8.16"}
       - run: ./build_packages.sh dist
 
+  agent-skill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.8.16", python-version: "3.12"}
+      - run: uv run --locked pytest -q tests
+      # The skill installs a fixed version from PyPI, which can be older than the code here.
+      - name: The same tests with the version that the skill installs
+        run: |
+          pin=$(grep -oE 'lox-security==[0-9][0-9a-z.]*' plugin/skills/ros2-robot-security/SKILL.md)
+          code=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/lox-security/${pin#*==}/json")
+          if [ "$code" = 404 ]; then
+            echo "::notice::$pin is not on PyPI yet, so this step was skipped"
+          else
+            uv run --isolated --no-project --with "$pin" --with 'pytest>=9' pytest -q --rootdir tests -c /dev/null tests
+          fi
+      - run: python3 scripts/build_codex_zip.py lox-security-codex.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lox-security-codex
+          path: lox-security-codex.zip
+          if-no-files-found: error
+
   # Require this check on main instead of each job: it fails unless all of them succeeded.
   quality-gate:
     if: always()
-    needs: [command-watch, release-proof, bagel-addon, packages]
+    needs: [command-watch, release-proof, bagel-addon, packages, agent-skill]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
