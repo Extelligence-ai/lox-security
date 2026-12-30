@@ -57,7 +57,8 @@ copies of recording data in its own cache folder (`~/.cache/bagel`).
 ## What the answers cannot tell you
 
 - **Some findings have low confidence.** A program that left before saying which one it is could be a stranger that left
-  within about a second, or an approved program's replacement that died right after a crash. Answers count these apart,
+  within about a second, or an approved program's replacement that died right after a crash. An approved name that came
+  back late or with a new address could be an impostor or a restart. Answers count these apart,
   list them after the others and give both explanations. Logs from older versions of Lox count as high confidence.
 - **Names can be forged.** A program's name does not prove who it was.
 - **Timing is not cause.** Motion after a program appeared may have another reason.

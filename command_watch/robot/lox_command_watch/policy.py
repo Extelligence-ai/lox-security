@@ -14,6 +14,8 @@ DEFAULTS = {
     "clear_after_s": 5.0,  # gone this long before a finding closes
     "name_grace_s": 2.0,  # a new endpoint's node name can arrive after the endpoint
     "restart_grace_s": 30.0,  # must exceed the DDS lease (20 s by default in Fast DDS)
+    "restart_window_s": 60.0,  # an approved name that comes back later than this is reported, with low confidence
+    "origin_grace_s": 10.0,  # a program's announcement can arrive after its endpoint; they come every 3 to 8 s
     "blind_after_s": 10.0,  # no listener on a command topic for this long
     "odometry_stale_s": 2.0,
     "linear_mps": 0.02,  # at or above either speed the robot counts as moving

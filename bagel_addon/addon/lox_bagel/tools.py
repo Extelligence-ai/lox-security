@@ -30,12 +30,27 @@ RULES = {
         "More programs used this approved name at once than the owner allowed. One may be "
         "an impostor, or an old copy that did not stop.",
     ),
+    "replaced_publisher": (
+        "a new program that took over an approved name",
+        "It uses an approved name but came from another network address than the approved program did before. An "
+        "ordinary restart does not look like this.",
+    ),
 }
 LEFT = "a program that left before saying which one it is"
 WHY_LOW = (
     "Confidence is low because there are two explanations, and Lox cannot tell which is right: a stranger that "
     "left within about a second, or an approved program's replacement that died right after a crash."
 )
+# rule -> (what it is, why the confidence is low), when that differs from the confirmed kind
+LOW = {
+    "unidentified_publisher": (LEFT, WHY_LOW),
+    "replaced_publisher": (
+        "a new program that took over an approved name",
+        "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that "
+        "took the name while the approved program was away, or the approved program itself, started again later than "
+        "usual or with a new address.",
+    ),
+}
 MOTION = {
     "followed": "the robot started moving after it appeared",
     "already_moving": "the robot was already moving when it appeared, so nothing can be concluded",
@@ -75,9 +90,13 @@ CANNOT_LOOK = {"files-unreadable", "files-not-checked", "engine-unavailable", "s
 
 
 def _kind(finding) -> str:
-    if finding.low:
-        return LEFT
+    if finding.low and finding.rule in LOW:
+        return LOW[finding.rule][0]
     return RULES.get(finding.rule, (f"a program reported under the rule {mark(finding.rule)}", ""))[0]
+
+
+def _why_low(finding) -> str:
+    return LOW.get(finding.rule, ("", "Lox marked this one as uncertain."))[1]
 
 
 def _who(finding) -> str:
@@ -115,8 +134,9 @@ def _watch_state(watch) -> str:
 
 
 def _command_summary(f) -> dict[str, Any]:
-    more = {"why_low": WHY_LOW} if f.low else {}
-    left = "it had already left when Lox reported it" if f.low else "it left" if f.last_event == "closed" else None
+    more = {"why_low": _why_low(f)} if f.low else {}
+    gone = f.low and f.rule == "unidentified_publisher"
+    left = "it had already left when Lox reported it" if gone else "it left" if f.last_event == "closed" else None
     return {
         "finding_id": f.id,
         "confidence": f.confidence if f.confidence in ("high", "low") else mark(f.confidence),
@@ -202,8 +222,9 @@ class Answers:
             )
             if low:
                 answer += (
-                    f" {'Separately, it' if confirmed else 'It'} has {len(low)} low-confidence report(s) of {LEFT}; "
-                    f"in {len(moved(low))} of them the robot then started moving. {WHY_LOW}" + newest(low)
+                    f" {'Separately, it' if confirmed else 'It'} has {len(low)} low-confidence report(s) of "
+                    f"{' or '.join(dict.fromkeys(_kind(f) for f in low))}; in {len(moved(low))} of them the robot then "
+                    f"started moving. {' '.join(dict.fromkeys(_why_low(f) for f in low))}" + newest(low)
                 )
         else:
             answer = (
@@ -245,7 +266,7 @@ class Answers:
             return self._explain_release(f, source)
         approved = ", ".join(mark(n) for n in f.approved_present[:10]) or "none"
         meaning = (
-            WHY_LOW if f.low else RULES.get(f.rule, ("", "This version of the add-on does not know this rule."))[1]
+            _why_low(f) if f.low else RULES.get(f.rule, ("", "This version of the add-on does not know this rule."))[1]
         )
         answer = (
             f"At {moment(f.first_seen)}, {_who(f)} could command {mark(f.topic)} on robot {mark(f.robot)}. "
@@ -472,10 +493,12 @@ class Answers:
                 )
             steps.append(
                 "If nothing crashed, treat it as a stranger that was there briefly, and watch for it to come back."
-                if f.low
+                if f.low and f.rule == "unidentified_publisher"
                 else {
                     "unapproved_publisher": "If the program is legitimate, its owner can add it to the approved list.",
                     "duplicate_approved_name": "Check whether an old copy of the approved program did not stop.",
+                    "replaced_publisher": "Look up which machine has the new address in the finding. If the approved "
+                    "program was moved there on purpose, restart Lox Command Watch so that it learns the new address.",
                 }.get(f.rule, "Find out which machine it runs on: ordinary robot programs give a name.")
             )
             steps.append("To stop forged names, plan for ROS 2 security (SROS 2). Lox only detects.")

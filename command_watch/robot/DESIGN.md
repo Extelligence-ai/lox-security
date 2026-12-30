@@ -16,11 +16,16 @@ its approved list and its log file are not controlled by the attacker.
 | A publisher that never says which node it belongs to (for example plain DDS) | `unidentified_publisher`, after `name_grace_s` |
 | A publisher that leaves before its node name arrives, while every approved publisher is present | `unidentified_publisher` with **low confidence**, when it leaves |
 | A second live publisher using an approved name | `duplicate_approved_name`, after `restart_grace_s` |
+| An approved name that is taken over from another machine, whether the real node is away or not | `replaced_publisher`, at once |
+| The same from another container on the same bridge, or after the name was away for more than a minute | `replaced_publisher` with **low confidence** |
 | The watcher seeing no robot, losing odometry, stopping or dying | health events, status file, `check` |
 
 | Not caught | Why |
 |---|---|
-| **A forged name while the real node is absent** | Names are self-declared. The approved list is a check for the unexpected, not authentication. Only ROS 2 security (SROS 2) proves identity |
+| **A forged name on the same machine, soon after the real node stopped** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity |
+| **A forged name from a new container that got the stopped one's address** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. A fixed address for the real container prevents it |
+| A forged name that was there before the watcher started | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
+| A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
 | Commands injected through an approved program | A web client of rosbridge, a bridge, or a topic upstream of the approved node looks like the approved node. Watch each topic in the chain |
 | A publisher that comes and goes before DDS discovery tells us, or between two polls (0.1 s) | Each program discovers the others separately, so a robot can obey a publisher we have not seen yet. See RESULTS.md |
 | A publisher that leaves before its node name arrives, while an approved publisher is away | Logged as a `note`, not a finding: an approved node shutting down looks the same, and alarming on it gave a false alarm in measurements |
@@ -38,10 +43,11 @@ its approved list and its log file are not controlled by the attacker.
   listed, because they may be the reason it moved.
 - **Identity is the node name; the endpoint ID is evidence.** Endpoint IDs change at every restart, so
   they are recorded but never approved.
+- **Replacement or restart?** See the section below.
 - **Restarts.** After a crash DDS keeps the old endpoint until its lease ends (20 s by default in Fast
   DDS), so old and new overlap. Two endpoints count as a duplicate only when *both* have been present for
-  longer than `restart_grace_s` (30 s). The price: an impostor beside the real node is reported after
-  30 s, not at once.
+  longer than `restart_grace_s` (30 s). The price: an impostor beside the real node on the same machine is reported
+  after 30 s, not at once.
 - **Known false alarm.** An approved node crashes, and its new copy also dies before its name arrives (usually
   within a second). The crashed node still looks present until its lease ends, so the new copy is reported as
   `unidentified_publisher`. We keep this, to catch strangers that stay for about a second, and to mark
@@ -73,3 +79,35 @@ its approved list and its log file are not controlled by the attacker.
 - **Demo robot.** Gazebo with Nav2 is too heavy for the development machine, so the demo uses a minimal
   simulated base on `/cmd_vel` and `/odom`, with a stand-in for the Nav2 collision monitor that, like the
   real one, is normally the only publisher of `/cmd_vel`.
+
+## Replacement or restart?
+
+When a new publisher appears under an approved name, one question decides: could the owner's own restart have done this?
+This is what there is to go on, checked on Jazzy with Fast DDS 2.14.8 and Cyclone DDS 0.10.5:
+
+| Evidence | Where from | What it is worth |
+|---|---|---|
+| Endpoint ID. Its first 12 bytes are the program's ID | ROS graph | New at every start, so a change means nothing. Fast DDS puts 2 bytes made from the machine's addresses and the process number in it, Cyclone random bytes. The program chooses it |
+| Sender address of the program's announcement | Network | The best evidence: an ordinary restart keeps it, and the sender must forge packets to change it. ROS 2 does not show it, so the watcher listens for the announcements itself |
+| Goodbye | Announcement with "disposed" or "unregistered" set | Sent on SIGINT and SIGTERM, not after a kill. **Not a sign of attack**: crashes are ordinary, and an attacker can also stop the node politely. Reported as evidence only |
+| Old endpoint still listed | ROS graph | After a kill it stays until its lease ends (Fast DDS 20 s, Cyclone 10 s). An impostor beside the real node looks the same at first |
+| How long the name was away | ROS graph | A supervisor restarts in seconds. Minutes are unusual, but a person may have done it |
+
+So the decision, made once for each new publisher with an approved name:
+
+| What was seen | Result |
+|---|---|
+| Same address, back within `restart_window_s` (60 s) | `note`: ordinary restart |
+| Another address | `replaced_publisher`, high confidence |
+| Another address, both on one container bridge | Low: containers can swap addresses when several start again |
+| Same address, but away for longer than that | Low. Not raised if the whole robot was out of sight in between |
+| No announcement within `origin_grace_s` (10 s), though the earlier one had one | Low |
+
+- **The usual address** is the first one seen for that name since the watcher started, or the first `count` ones. The taker's
+  address is never added, so the real node is not reported when it returns.
+- **Container bridge or real network?** From the kernel: an interface with the driver `veth`, or a bridge that has only
+  those on it. The watcher can tell for networks it is attached to itself.
+- **The listener** is a normal multicast receiver on 239.255.0.1, port 7400 + 250 x domain. It sends nothing. It reads three things: the program's ID, the
+  sender and the goodbye flag. Broken packets are dropped, and at most 1,000 programs are remembered. It hears nothing if
+  the robot uses a discovery server, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, shared memory only or IPv6 only; then
+  only the time away is checked, and `status.json` says `origins: no DDS announcement heard`.

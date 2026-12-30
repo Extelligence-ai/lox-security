@@ -17,6 +17,7 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
 from .alerts import from_env
+from .discovery import Discovery
 from .engine import Endpoint, Engine
 from .output import Output
 from .policy import PolicyError, _full_name, propose
@@ -64,7 +65,8 @@ def watch(policy, directory):
     pub = node.create_publisher(String, EVENTS_TOPIC, 100)
     out = Output(directory, lambda text: pub.publish(String(data=text)), time.time)
     alerts, alerts_failing = from_env(os.environ), False
-    engine = Engine(policy, wall=lambda t: time.time() - (time.monotonic() - t))
+    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    engine = Engine(policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin)
 
     def on_odometry(msg):
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
@@ -92,6 +94,7 @@ def watch(policy, directory):
             status["reasons"] = status["reasons"] + [out.error]
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
             _say(f"{policy.robot}: {out.error}")
+        status["origins"] = discovery.error or ("heard" if discovery.programs else "no DDS announcement heard")
         status["alerts"], problem = alerts.status(), alerts.problem()
         if problem:
             status["reasons"] = status["reasons"] + [problem]
@@ -122,6 +125,7 @@ def watch(policy, directory):
             if now < next_look:
                 continue
             next_look = now + policy.settings["poll_s"]
+            discovery.look()
             events = engine.observe(now, {t: _look(node, t) for t in policy.topics})
             for event in events:
                 out.emit(event)  # the local record first

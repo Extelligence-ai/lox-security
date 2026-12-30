@@ -2,9 +2,9 @@
 
 Tells you who can command your ROS 2 robot, and whether it moved after someone unexpected appeared.
 Detect only: it never sends a command and never blocks one. What it can and cannot catch is in
-[DESIGN.md](DESIGN.md); read it before relying on this. In short: **node names can be forged**, so an
-intruder using an approved name while the real node is away is not caught. Only ROS 2 security (SROS 2)
-prevents that.
+[DESIGN.md](DESIGN.md); read it before relying on this. In short: **node names can be forged**. An
+intruder who takes an approved name is reported if it comes from another machine, but not if it runs on the same machine
+soon after the real node stopped. Only ROS 2 security (SROS 2) prevents forged names.
 
 Needs ROS 2 with Python (`rclpy`, `nav_msgs`, `std_msgs`) and PyYAML, all part of a ROS 2 install. Run and
 tested on Jazzy with Fast DDS. Run these from this directory, in a sourced ROS 2 shell on the robot's network:
@@ -71,7 +71,7 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 ## Demo and measurements
 
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
-container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts; results are in [RESULTS.md](RESULTS.md).
+container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name; results are in [RESULTS.md](RESULTS.md).
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
 
@@ -88,6 +88,7 @@ motion:                      # optional; without it motion is "unknown"
   topic: /odom               # nav_msgs/Odometry
 settings:                    # optional; defaults are in lox_command_watch/policy.py
   restart_grace_s: 30        # keep above your DDS lease
+  restart_window_s: 60       # an approved name that was away for longer is reported when it returns
 ```
 
 List each topic in the chain (for example `/cmd_vel_nav`, `/cmd_vel_smoothed`, `/cmd_vel`). A command sent
@@ -103,11 +104,21 @@ A finding has `robot`, `topic`, `publisher` (node, namespace, endpoint IDs), `ti
 and a one-sentence `message`. `event` is `opened`, then `motion` if motion follows later, then `closed`;
 all three share a `finding_id`. "Motion followed" is about timing. It does not show who caused it.
 
-`confidence` is `high` or `low`. It is `low` for one case only: a publisher that left before saying which node it is,
-while every approved one was present. It could be a stranger that left within about a second, or an approved node's
-replacement that died right after a crash. Its rule is `unidentified_publisher`, its message starts with `LOW CONFIDENCE`,
-and it gets no `motion` event because it has already left. Findings from older versions have no `confidence`; read them
-as `high`. `check` and `who` do not show findings. If an approved publisher was away, such a publisher is only a `note`.
+`confidence` is `high` or `low`. When it is `low`, the message starts with `LOW CONFIDENCE` and
+`low_confidence_reason` says why. There are two cases:
+
+- `unidentified_publisher`: a publisher left before saying which node it is, while every approved one was present. It could
+  be a stranger that left within about a second, or an approved node's replacement that died right after a crash. It gets
+  no `motion` event because it has already left. If an approved publisher was away, it is only a `note`.
+- `replaced_publisher`: an approved name came back in an unusual way that a restart can also cause: with another address on
+  the same container bridge, more than `restart_window_s` after it was last seen, or without showing its address. From another machine it is `high`.
+
+A `replaced_publisher` finding has a `replacement` part with the evidence: `addresses`, `usual_addresses` (`local` is
+this machine), `previous_endpoint`, `seconds_away`, and in `previous` how the earlier one left: `said_goodbye`, `went_silent`,
+`is_still_listed` or `left_unobserved`. A restart that looks ordinary is a `note` with the same part. After you move a node to another machine
+on purpose, restart the watcher.
+
+Findings from older versions have no `confidence`; read them as `high`. `check` and `who` do not show findings.
 
 `events.jsonl` is not rotated; use logrotate.
 

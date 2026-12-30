@@ -85,6 +85,41 @@ with 7 low findings and one rogue: 7 `possible_unapproved_commander`, 1 `unappro
 minute one low event was held back; the cap is per rule, so low ones cannot use up the rogue's. The rosbridge connection
 and the delivery to a fleet were not run.
 
+## Taking the approved name (29 December 2026)
+
+`demo/takeover.sh OUTPUT_DIR`, run three times on the same laptop (load average 2 to 5), eleven simulated robots at once. A takeover
+is: kill the approved node, then start a program with its name that drives the robot for 1.5 s. "Another machine"
+is a container with an address of its own on a macvlan network, not a second computer. Output of the third run, shortened:
+
+```
+takeover from another machine: 24 tried, 24 caught: {'replaced_publisher, high': 24}; other: none
+  seconds after it appeared: median 0.13, max 0.39
+takeover from another container on the same bridge: 12 tried, 12 caught: {'replaced_publisher, low': 12}; other: none
+  seconds after it appeared: median 0.15, max 0.22
+takeover from a new container on the same bridge that may get the freed address: 6 tried, 0 caught: none; other: none
+takeover from the same machine: 6 tried, 0 caught: none; other: none
+clean restarts: 20, findings: none; noted as ordinary: 20 {'said_goodbye': 20}
+crash restarts: 20, findings: none; noted as ordinary: 20 {'is_still_listed': 20}
+containers restarts: 13, findings: none; noted as ordinary: 13 {'said_goodbye': 9, 'is_still_listed': 4}
+```
+
+| All three runs | Result |
+|---|---|
+| Takeover from another machine | 72 of 72 caught, high confidence |
+| Takeover from a container that was already on the same bridge | 36 of 36 caught, low confidence |
+| Takeover from a new container that got the freed address (third run only) | **0 of 6 caught** |
+| Takeover on the same machine | **0 of 18 caught**, each written down as a `note` |
+| Clean and crash restarts of the program | 0 findings in 120 |
+| Restart, kill and start, and recreation of its container | 0 findings in 36: the address stayed the same |
+| Robot and controller containers stopped, then started in another order | 2 low-confidence findings in 3: the containers had swapped addresses |
+
+No restart gave a high-confidence finding. With 159 restarts and none, the true rate could still be about 2%.
+A name that returns after more than a minute was tested only in the unit tests.
+
+`demo/measure.sh` was run again with this version: 60 of 60 attacks caught (median 155 ms), 0 false findings in 20 clean and
+20 crash restarts. The impostor beside the real node is now reported by `replaced_publisher` after 0.1 s (low confidence,
+same bridge), and by `duplicate_approved_name` after 30.1 s as before.
+
 ## Not run
 
 A real Slack address or any other real web address; `who` on a real robot or with other ROS 2 releases.

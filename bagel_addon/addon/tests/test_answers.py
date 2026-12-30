@@ -93,6 +93,23 @@ def test_a_low_confidence_finding_gives_both_explanations(lox, answers, lines):
     assert not any("Find out which machine" in x for x in steps["steps"])
 
 
+def test_a_taken_over_name_is_explained_by_its_own_reasons(lox, answers):
+    events = [e | {"rule": "replaced_publisher"} for e in lox_events()[0] if e["kind"] == "finding"]
+    write_lines(lox / "events.jsonl", events)
+    assert "took over an approved name" in answers.explain(finding_id(answers))["answer"]
+    write_lines(lox / "events.jsonl", [e | {"confidence": "low"} for e in events] + low_events(1))
+    got = answers.findings()
+    assert (
+        "2 low-confidence report(s) of a new program that took over an approved name or a program that left"
+        in (got["answer"])
+    )
+    one, left = got["command_findings"]
+    assert "started again later than usual" in one["why_low"] and one["last_report"] == "it left"
+    assert "died right after a crash" in left["why_low"]
+    steps = answers.next_steps(one["finding_id"])["steps"]
+    assert any("which machine has the new address" in x for x in steps)
+
+
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
     write_lines(

@@ -1,0 +1,58 @@
+"""Turns the raw logs from takeover.sh into numbers: takeover_report.py DIR"""
+
+import json
+import pathlib
+import statistics
+import sys
+from collections import Counter
+
+root = pathlib.Path(sys.argv[1])
+
+
+def read(path):
+    return [json.loads(x) for x in path.read_text().splitlines() if x.startswith("{")]
+
+
+def opened(name):
+    found = read(root / f"{name}.events.jsonl")
+    return [e for e in found if e["kind"] == "finding" and e["event"] == "opened"]
+
+
+def kinds(found):
+    return dict(Counter(f"{f['rule']}, {f['confidence']}" for f in found)) or "none"
+
+
+for kind, where in (
+    ("lan", "another machine"),
+    ("bridge", "another container on the same bridge"),
+    ("freed", "a new container on the same bridge that may get the freed address"),
+    ("same", "the same machine"),
+):
+    tried, caught, other = 0, [], []
+    for path in sorted(root.glob(f"{kind}*.actions.jsonl")):
+        found = opened(path.name.split(".")[0])
+        for a in read(path):
+            tried += 1
+            f = next((f for f in found if a["appeared"] - 0.1 <= f["first_seen_unix"] <= a["left"]), None)
+            if f:
+                found.remove(f)
+                caught.append((a, f))
+        other += found
+    print(
+        f"takeover from {where}: {tried} tried, {len(caught)} caught: {kinds(f for _, f in caught)}; other: {kinds(other)}"
+    )
+    if caught:
+        after = sorted(f["time_unix"] - a["appeared"] for a, f in caught)
+        print(f"  seconds after it appeared: median {statistics.median(after):.2f}, max {after[-1]:.2f}")
+        print("  example:", caught[0][1]["message"])
+for kind in ("clean", "crash", "containers"):
+    actions = read(root / f"{kind}.actions.jsonl")
+    notes = [e for e in read(root / f"{kind}.events.jsonl") if e["kind"] == "note" and "replacement" in e]
+    print(
+        f"{kind} restarts: {len(actions)}, findings: {kinds(opened(kind))}; noted as ordinary: {len(notes)} "
+        f"{dict(Counter(n['replacement']['previous'] for n in notes))}"
+    )
+    if kind == "containers":
+        print("  addresses:", dict(Counter((a["restart"], a["address"]) for a in actions)))
+        for f in opened(kind):
+            print("  ", f["message"])
