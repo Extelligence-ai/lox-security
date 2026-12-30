@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- All that the watcher needs in a graph with ROS 2 security: `ros2 security create_permission KEYSTORE /lox THIS_FILE`.
+     No permission for a command topic, not even to listen: who publishes is known from discovery. DDS itself then stops
+     the watcher from ever sending a command. Change /odom to your odometry topic; `learn` and `who` need less. -->
+<policy version="0.2.0">
+  <enclaves>
+    <enclave path="/lox">
+      <profiles>
+        <profile ns="/" node="lox_command_watch">
+          <topics publish="ALLOW">
+            <topic>/lox/command_watch</topic>
+            <topic>/rosout</topic>
+            <topic>/parameter_events</topic>
+          </topics>
+          <topics subscribe="ALLOW">
+            <topic>/odom</topic>
+          </topics>
+          <!-- Every ROS 2 node offers these about itself. -->
+          <services reply="ALLOW">
+            <service>/lox_command_watch*/describe_parameters</service>
+            <service>/lox_command_watch*/get_parameter_types</service>
+            <service>/lox_command_watch*/get_parameters</service>
+            <service>/lox_command_watch*/get_type_description</service>
+            <service>/lox_command_watch*/list_parameters</service>
+            <service>/lox_command_watch*/set_parameters</service>
+            <service>/lox_command_watch*/set_parameters_atomically</service>
+          </services>
+        </profile>
+      </profiles>
+    </enclave>
+  </enclaves>
+</policy>

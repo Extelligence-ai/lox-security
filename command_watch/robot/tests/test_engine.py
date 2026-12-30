@@ -2,6 +2,7 @@
 
 from lox_command_watch.discovery import Origin
 from lox_command_watch.engine import Endpoint, Engine
+from lox_command_watch.identity import PROVEN, Security
 from lox_command_watch.policy import parse_policy
 
 OK = "/collision_monitor"
@@ -10,19 +11,20 @@ OK = "/collision_monitor"
 class Sim:
     """Polls every 0.1 s, with odometry, until told otherwise."""
 
-    def __init__(self, count=1, origin=None, **settings):
+    def __init__(self, count=1, origin=None, identity=None, security=None, **settings):
         self.e = Engine(
             parse_policy(
                 {
                     "robot": "r1",
                     "approved_by": "Sam",
-                    "topics": {"/cmd_vel": [{"node": OK, "count": count, "origin": origin}]},
+                    "topics": {"/cmd_vel": [{"node": OK, "count": count, "origin": origin, "identity": identity}]},
                     "motion": {"topic": "/odom"},
                     "settings": settings,
                 }
             ),
             wall=lambda t: t,
             origin=lambda gid: self.origins.get(gid),
+            security=security,
         )
         self.origins = {}
         self.t, self.pubs, self.subs, self.speed, self.out = 100.0, {"ok1": OK}, 1, 0.0, []
@@ -553,3 +555,45 @@ def test_an_approved_container_network_still_notices_a_swap():
     s.run(5)
     s.pubs, s.origins["new"] = {"new": OK}, Origin({"10.0.0.6"}, "10.0.0.0/28")
     assert [(f["rule"], f["confidence"]) for f in s.findings(2)] == [("replaced_publisher", "low")]
+
+
+NAV, OTHER = "ae597208aab1" + "0" * 20, "9a3509db63b6" + "0" * 20  # endpoint IDs with the keys of /nav and /rogue
+
+
+def secured_sim(**more):
+    security = Security({}).know(["/nav"])
+    security.state = PROVEN
+    s = Sim(identity="/nav", security=security, **more)
+    s.pubs = {NAV: OK}
+    return s
+
+
+def test_the_approved_key_is_quiet_also_over_restarts():
+    s = secured_sim()
+    assert s.findings(5) == []
+    s.pubs = {NAV[:-1] + "1": OK}
+    out = s.run(20)
+    assert [x["kind"] for x in out] == ["note"] and "it proved the approved key" in out[0]["message"]
+    assert s.e.status(s.t)["commanders"]["/cmd_vel"][0]["identities"] == [{"enclave_or_key": "/nav", "proven": True}]
+
+
+def test_an_approved_name_with_another_key_is_reported_at_once():
+    for gid, words, shown in (
+        (OTHER, "which holds the key of key:9a3509db63b6, while", "key:9a3509db63b6"),
+        ("010f" + "0" * 28, "which showed no key, while the key of /nav was approved", None),
+    ):
+        s = secured_sim()
+        s.run(5)
+        s.pubs = {gid: OK}
+        f = s.findings(0.1)
+        assert events(f) == [("opened", "unapproved_identity")] and f[0]["confidence"] == "high"
+        assert words in f[0]["message"] and f[0]["publisher"]["identity"]["enclave_or_key"] == shown
+        s.pubs = {NAV: OK}
+        assert events(s.findings(30)) == [("closed", "unapproved_identity")]
+
+
+def test_findings_have_no_identity_without_security():
+    s = warm()
+    s.pubs["bad"] = "/rogue"
+    assert "identity" not in s.findings(1)[0]["publisher"]
+    assert "identities" not in s.e.status(s.t)["commanders"]["/cmd_vel"][0]

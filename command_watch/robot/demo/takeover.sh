@@ -2,6 +2,7 @@
 # Take the approved name after killing the real node, and restart the real node in every ordinary way. One to two minutes.
 #   takeover.sh OUTPUT_DIR            only names are approved; thirteen simulated robots at once
 #   takeover.sh OUTPUT_DIR origins    the origin that `learn` proposes is approved too; thirteen robots
+#   takeover.sh OUTPUT_DIR keys       ROS 2 security is on, and the key that `learn` proposes is approved too; eleven robots
 set -euo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd) mode=${2:-names}
 cd "$(dirname "$0")"
@@ -19,7 +20,7 @@ tool() { "${dc[@]}" exec -T tool /ros_entrypoint.sh "$@"; }
 rogue() { docker exec ${as:+-u "$as"} "$name-$$-rogue" /ros_entrypoint.sh "$@"; }
 watch() { # start the watcher; in "origins" mode, learn first, from the same place, while the real node runs
   export POLICY=/lox/demo/policy.yaml
-  if [ "$mode" = origins ]; then
+  if [ "$mode" != names ]; then
     export POLICY=/data/approved.yaml
     "${dc[@]}" run --rm -T watcher python3 -m lox_command_watch learn --robot sim-robot-01 --topic /cmd_vel \
       --motion-topic /odom --seconds 8 --out /data/proposed.yaml >/dev/null 2>&1
@@ -31,7 +32,13 @@ watch() { # start the watcher; in "origins" mode, learn first, from the same pla
 }
 real() { tool python3 demo/controller.py >/dev/null 2>&1 & sleep "$1"; }
 kill_real() { tool pkill -KILL -f demo/controller.py; }
+make_keys() { # before the robot, which needs one; so in a container that does not share the robot's network
+  [ "$mode" = keys ] || return 0
+  docker compose -p "lox-take-$name-$$" ${files/-f onehost.yaml/} --progress quiet run --rm -T tool \
+    demo/secure/keystore.sh /data/keys ${open:+open} >/dev/null 2>&1
+}
 begin() {
+  make_keys
   "${dc[@]}" --profile tool --profile rogue run -d --name "$name-$$-rogue" rogue sleep infinity >/dev/null
   "${dc[@]}" up -d robot tool; real 3; watch
 }
@@ -48,7 +55,7 @@ impostor=(python3 demo/rogue.py collision_monitor 1.5)
 now() { python3 -c 'import time; print(time.time())'; }
 twin() { # the same program file as the real node, run by the attacker for about 2 s; it says nothing, so we do
   local from; from=$(now)
-  rogue env HOME=/tmp ROS_LOG_DIR=/tmp/twin timeout 3 python3 demo/controller.py >/dev/null 2>&1 || true
+  rogue env HOME=/tmp ROS_LOG_DIR=/tmp/twin ${enclave:+ROS_SECURITY_ENCLAVE_OVERRIDE=$enclave} timeout 3 python3 demo/controller.py >/dev/null 2>&1 || true
   printf '{"appeared": %s, "left": %s}\n' "$from" "$(now)"
 }
 other_user() { as=1000 twin; }
@@ -77,11 +84,15 @@ before() { # the impostor is there before the watcher starts
   done
   docker rm -f "$name-$$-rogue" >/dev/null
 }
+without_key() { rogue env ROS_SECURITY_ENABLE=false "${impostor[@]}"; }
+stolen_key() { rogue env ROS_SECURITY_ENCLAVE_OVERRIDE=/nav "${impostor[@]}" 2>/dev/null; }
+other_key() { rogue "${impostor[@]}" 2>/dev/null; }
 restarts() {
+  make_keys
   "${dc[@]}" up -d robot; [ "$mode" = names ] || "${dc[@]}" up -d tool
   [ "$mode" = names ] || real 3
   watch; [ "$mode" = names ] || kill_real
-  "${dc[@]}" run --rm -T rogue python3 demo/loops.py "$1" 20
+  "${dc[@]}" run --rm -T -e ROS_SECURITY_ENCLAVE_OVERRIDE=/nav rogue python3 demo/loops.py "$1" 20 2> >(grep -v 'security directory' >&2)
 }
 containers() { # every way a container comes back, with its address after each
   "${dc[@]}" up -d robot controller; watch
@@ -101,6 +112,23 @@ run() { # all of them, or those named in ONLY
   n=$((n + 1)); [[ " ${ONLY:-$1} " == *" $1 "* ]] || return 0
   (one "$1" "$net.$((n * 16))/28" "${@:2}") & pids+=($!)
 }
+finish() { # wait for all, then count
+  local code=0 p; for p in "${pids[@]}"; do wait "$p" || code=1; done
+  python3 takeover_report.py "$out"; exit $code
+}
+if [ "$mode" = keys ]; then
+  keys="-f secure/compose.yaml"
+  for i in 1 2 3; do run "key$i" "$lan $keys" takeover other_key; done
+  run nokey1 "$lan $keys" takeover without_key
+  run nokey2 "$lan $keys" takeover without_key
+  open=1 run open "$lan $keys" takeover without_key
+  run stolen "$lan $keys" takeover stolen_key
+  run holder "$onehost $keys" takeover twin
+  enclave=/nav run copied "$onehost $keys" takeover twin
+  run clean "$onehost $keys" restarts clean
+  run crash "$onehost $keys" restarts crash
+  finish
+fi
 run lan1 "$lan" takeover rogue "${impostor[@]}"
 run lan2 "$lan" takeover rogue "${impostor[@]}"
 run early "$lan" early
@@ -124,6 +152,4 @@ else
   run clean "$onehost" restarts clean
   run crash "$onehost" restarts crash
 fi
-code=0; for p in "${pids[@]}"; do wait "$p" || code=1; done
-python3 takeover_report.py "$out"
-exit $code
+finish

@@ -61,4 +61,6 @@ def check(directory, max_age, now):
     if not -1 <= age <= max_age:
         return 2, f"NOT WATCHING: last sign of life {age:.0f} s ago"
     words = "; ".join([str(state).upper(), *status.get("reasons", [])])
+    if status.get("names_note"):
+        words += f"\nNote: {status['names_note']}"
     return {"watching": 0, "degraded": 1, "starting": 1}.get(state, 2), words

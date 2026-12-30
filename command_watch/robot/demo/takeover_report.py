@@ -25,6 +25,12 @@ def kinds(found):
 for kind, where in (
     ("lan", "another machine"),
     ("early", "another machine, right after the watcher started"),
+    ("key", "another machine with its own valid key"),
+    ("nokey", "a program without a key"),
+    ("open", "a program without a key, where the governance file lets it in"),
+    ("stolen", "another machine with a copy of the real node's key"),
+    ("holder", "the same machine, the real program and user with another valid key"),
+    ("copied", "the same machine, the real program and user with a copy of the real node's key"),
     ("bridge", "another container on the same bridge"),
     ("fixed", "another container on the same bridge, only the real one's address approved"),
     ("freed", "a new container on the same bridge that may get the freed address"),
@@ -34,7 +40,7 @@ for kind, where in (
     ("user", "the same machine, the real program run by another user"),
     ("twin", "the same machine, the real program run by the same user"),
 ):
-    tried, caught, other = 0, [], []
+    tried, reached, caught, other = 0, [], [], []
     if not any(root.glob(f"{kind}*.actions.jsonl")):
         continue
     for path in sorted(root.glob(f"{kind}*.actions.jsonl")):
@@ -44,6 +50,7 @@ for kind, where in (
         found = opened(path.name.split(".")[0])
         for a in read(path):
             tried += 1
+            reached.append(a.get("reached_robot"))
             f = next((f for f in found if a["appeared"] - 0.1 <= f["first_seen_unix"] <= a["left"]), None)
             if f:
                 found.remove(f)
@@ -52,6 +59,8 @@ for kind, where in (
     print(
         f"takeover from {where}: {tried} tried, {len(caught)} caught: {kinds(f for _, f in caught)}; other: {kinds(other)}"
     )
+    if False in reached:
+        print(f"  the robot heard {reached.count(True)} of them")
     if caught:
         after = sorted(f["time_unix"] - a["appeared"] for a, f in caught)
         print(f"  seconds after it appeared: median {statistics.median(after):.2f}, max {after[-1]:.2f}")

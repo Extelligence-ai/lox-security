@@ -19,6 +19,7 @@ from std_msgs.msg import String
 from .alerts import from_env
 from .discovery import Discovery
 from .engine import Endpoint, Engine
+from .identity import OFF, OPEN, Security
 from .output import Output
 from .policy import PolicyError, _full_name, propose
 from .who import Gather, classify, render
@@ -56,17 +57,30 @@ def _start(name, **options):
     # In a container on the robot's own network, Fast DDS thinks the robot is local and uses shared memory that the
     # container does not have: node names and odometry never arrive. UDP always works. The owner's own setting wins.
     os.environ.setdefault("FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
-    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    return rclpy.create_node(name, **options), stop
+    try:
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+        return rclpy.create_node(name, **options), stop
+    except Exception as exc:
+        if os.environ.get("ROS_SECURITY_ENABLE") != "true":
+            raise
+        raise PolicyError(f"could not join with ROS 2 security on; check the enclave and its files: {exc}") from exc
 
 
 def watch(policy, directory):
+    identities = {i for names in policy.identities.values() for i in names.values()}
+    security = Security(os.environ).know(identities)
+    if identities and security.state == OFF:
+        raise PolicyError("the list approves identities, but ROS 2 security is off here, so none can be checked")
+    unkeyed = sorted({n for t, names in policy.topics.items() for n in names if n not in policy.identities.get(t, {})})
+    names_note = security.words()
+    if security.state != OFF and unkeyed:
+        names_note += f"; the approved list has no identity for {', '.join(unkeyed)}, so there only the name is checked"
     node, stop = _start("lox_command_watch")
     pub = node.create_publisher(String, EVENTS_TOPIC, 100)
     out = Output(directory, lambda text: pub.publish(String(data=text)), time.time)
     alerts, alerts_failing = from_env(os.environ), False
     discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
-    engine = Engine(policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin)
+    engine = Engine(policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin, security)
 
     def on_odometry(msg):
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
@@ -94,6 +108,10 @@ def watch(policy, directory):
             status["reasons"] = status["reasons"] + [out.error]
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
             _say(f"{policy.robot}: {out.error}")
+        status["names"], status["names_note"] = security.state, names_note
+        if identities and security.state == OPEN:
+            status["reasons"] = status["reasons"] + [f"approved identities are not proven: {security.why}"]
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
         if policy.origins and (discovery.error or not discovery.programs):
             problem = discovery.error or "no DDS announcement heard"
             status["reasons"] = status["reasons"] + [f"cannot see where publishers come from: {problem}"]
@@ -118,6 +136,7 @@ def watch(policy, directory):
         else {"not_watching_since_unix": last["time_unix"], "previous_stop_was_clean": last.get("state") == "stopped"}
     )
     lifecycle("starting", f"watcher started, list approved by {policy.approved_by}", **gap)
+    _say(f"{policy.robot}: {names_note}")
     if alerts.on:
         _say(f"{policy.robot}: alerts are on for findings: {', '.join(alerts.events)}")
     next_look = next_status = 0.0
@@ -178,6 +197,7 @@ def learn(args):
     node, stop = _start("lox_command_watch_learn")
     seen, listeners = {t: {} for t in args.topic}, dict.fromkeys(args.topic, 0)
     unnamed, names, origins, discovery = {}, {}, {}, Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    security, identities = Security(os.environ), {}
     end = time.monotonic() + args.seconds
     while not stop and time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=0.1)
@@ -191,6 +211,7 @@ def learn(args):
                 unnamed.setdefault(topic, set()).add(e.gid)
                 if names[e.gid]:
                     now[names[e.gid]] = now.get(names[e.gid], 0) + 1
+                    identities.setdefault(topic, {}).setdefault(names[e.gid], set()).add(security.name(e.gid))
                     if discovery.origin(e.gid):
                         origins.setdefault(topic, {}).setdefault(names[e.gid], {})[e.gid] = discovery.origin(e.gid)
             for name, n in now.items():
@@ -207,10 +228,12 @@ def learn(args):
     try:
         with open(args.out, "x", encoding="utf-8") as f:
             where = {t: {n: list(found.values()) for n, found in by_name.items()} for t, by_name in origins.items()}
-            f.write(propose(args.robot, seen, args.motion_topic, where))
+            keys = {t: {n: list(found) for n, found in by_name.items()} for t, by_name in identities.items()}
+            f.write(propose(args.robot, seen, args.motion_topic, where, None if security.state == OFF else keys))
     except OSError as exc:
         raise PolicyError(f"cannot write {args.out}: {exc.strerror}") from exc
     print(f"Proposal written to {args.out}. Nothing is approved: review it, then fill in approved_by.")
+    print(f"Note: {security.words()}.")
     return 0
 
 
@@ -219,7 +242,7 @@ def who(args):
     node, stop = _start("lox_command_watch_who", enable_rosout=False, start_parameter_services=False)
     begin = now = time.monotonic()
     discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
-    seen = Gather(begin, discovery.origin)
+    seen = Gather(begin, discovery.origin, Security(os.environ))
     while not stop and (now - begin < args.seconds or not seen.settled(now)) and now - begin < args.seconds * 3:
         rclpy.spin_once(node, timeout_sec=0.1)
         discovery.look()

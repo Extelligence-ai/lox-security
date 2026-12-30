@@ -1,0 +1,9 @@
+# On top of ../compose.yaml: ROS 2 security for every program. The keystore is made first, by keystore.sh. A real robot
+# gives each program only its own enclave folder; here all share one for brevity.
+x-env: &env {ROS_SECURITY_ENABLE: "true", ROS_SECURITY_STRATEGY: Enforce, ROS_SECURITY_KEYSTORE: /data/keys}
+services:
+  robot: {environment: {<<: *env, ROS_SECURITY_ENCLAVE_OVERRIDE: /base}}
+  controller: {environment: {<<: *env, ROS_SECURITY_ENCLAVE_OVERRIDE: /nav}}
+  tool: {environment: {<<: *env, ROS_SECURITY_ENCLAVE_OVERRIDE: /nav}}
+  watcher: {environment: {<<: *env, ROS_SECURITY_ENCLAVE_OVERRIDE: /lox}}
+  rogue: {environment: {<<: *env, ROS_SECURITY_ENCLAVE_OVERRIDE: /other}, volumes: ["data:/data"]}

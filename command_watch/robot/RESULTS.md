@@ -174,10 +174,37 @@ user 0), but program /usr/bin/python3.12 /lox/demo/controller.py was approved, c
 Tried by hand with `who`: from a container with `--network host`, only the user was seen; with `--pid host` also the program. Fast DDS and
 Cyclone DDS gave the same. The robot ran as root there, like the container; other users would need `CAP_SYS_PTRACE`.
 
+## ROS 2 security (29 December 2026)
+
+`demo/takeover.sh OUTPUT_DIR keys`: the same takeovers with a keystore made by `ros2 security`, `Enforce`, Fast DDS, and the list that `learn`
+proposed. Put together from three runs, shortened:
+
+```
+takeover from another machine with its own valid key: 12 tried, 12 caught: {'unapproved_identity, high': 12}
+  seconds after it appeared: median 0.27, max 0.30
+takeover from the same machine, the real program and user with another valid key: 6 tried, 6 caught: {'unapproved_identity, high': 6}
+  seconds after it appeared: median 0.70, max 0.99
+takeover from the same machine, the real program and user with a copy of the real node's key: 6 tried, 0 caught
+a program without a key: 8 tried, 0 caught; the robot heard 0 of them
+a program without a key, where the governance file lets it in: 4 tried, 4 caught: {'unapproved_identity, high': 4}
+another machine with a copy of the real node's key: 4 tried, 4 caught: {'unapproved_origin, high': 4}
+clean restarts: 20, findings: none; noted as ordinary: 21
+crash restarts: 20, findings: none; noted as ordinary: 21
+```
+
+The same program, user and machine with another key is the case that nothing else catches: 0 of 14 without security (above), 6 of 6 here.
+**A copied key there is not caught, 0 of 6.** With 40 restarts and no finding, the true rate could still be about 7%.
+
+`demo/secure.sh` was run with Fast DDS and with Cyclone DDS (`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` and an image that has it): the same results. `/nav` was
+`key:ae597208aab1` on both, as calculated from the specification. The watcher saw the publishers of `/cmd_vel` with no permission on that topic, and
+DDS refused its key when it tried to publish there. 162 unit tests pass.
+
 ## Not run
+
+An attack on the DDS vendors' own check of keys; a robot whose nodes share one enclave; security with Nav2.
 
 A real Slack address or any other real web address; `who` on a real robot or with other ROS 2 releases.
 
 
-Gazebo, Nav2 or the TurtleBot3 simulation; real robots; other DDS vendors; other ROS 2 releases; a publisher that is
+Gazebo, Nav2 or the TurtleBot3 simulation; real robots; other DDS vendors, except the few Cyclone DDS checks above; other ROS 2 releases; a publisher that is
 not a ROS node; more than one command topic at once; long runs.

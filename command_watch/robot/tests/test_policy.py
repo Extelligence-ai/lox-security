@@ -45,6 +45,7 @@ def test_good_policy():
                 {"uid": True},
             )
         ),
+        *({"topics": {"/cmd_vel": [{"node": "/a", "identity": i}]}} for i in ("nav", "CN=/nav", "", 7, "key:12")),
         {"tpoics": {}},
         {"settings": {"restart_grace_s": -1}},
         {"settings": {"restart_grace_s": float("nan")}},
@@ -106,3 +107,19 @@ def test_origin_is_optional_and_proposed_from_what_was_seen():
     assert p.origins["/cmd_vel"]["/box"].refuse(Origin({"172.18.0.99"})) is None
     assert p.origins["/cmd_vel"]["/box"].refuse(Origin({"192.168.1.9"}))[1] == ""
     assert "/unseen" not in p.origins["/cmd_vel"]
+
+
+def test_identity_is_optional_and_proposed_only_with_security():
+    assert parse_policy(GOOD).identities == {}
+    seen = {"/cmd_vel": {"/nav": 1, "/two": 1, "/none": 1, "/raw": 1}}
+    keys = {"/cmd_vel": {"/nav": ["/nav"], "/two": ["/a", "/b"], "/none": [None], "/raw": ["key:ae597208aab1"]}}
+    raw = yaml.safe_load(propose("r1", seen, None, {}, keys))
+    assert {e["node"]: e.get("identity") for e in raw["topics"]["/cmd_vel"]} == {
+        "/nav": "/nav",
+        "/raw": "key:ae597208aab1",
+        "/two": None,
+        "/none": None,
+    }
+    p = parse_policy(raw | {"approved_by": "Sam"})
+    assert p.identities == {"/cmd_vel": {"/nav": "/nav", "/raw": "key:ae597208aab1"}}
+    assert "identity:" not in propose("r1", seen, None, {}, None)
