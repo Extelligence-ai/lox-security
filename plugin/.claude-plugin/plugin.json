@@ -10,5 +10,7 @@
   "repository": "https://github.com/Extelligence-ai/lox-security",
   "license": "Apache-2.0",
   "keywords": ["robotics", "ros2", "security"],
+  "privacyPolicyUrl": "https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md",
+  "termsOfServiceUrl": "https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md",
   "icon": "./assets/icon.png"
 }

@@ -19,6 +19,8 @@
     "developerName": "Extelligence",
     "websiteURL": "https://github.com/Extelligence-ai/lox-security",
     "supportURL": "https://github.com/Extelligence-ai/lox-security/issues",
+    "privacyPolicyURL": "https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md",
+    "termsOfServiceURL": "https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md",
     "category": "Security",
     "capabilities": ["Show who can command a robot", "Watch for unapproved publishers", "Check a robot against its signed release"],
     "defaultPrompt": [

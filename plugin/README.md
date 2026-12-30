@@ -28,4 +28,4 @@ program and topic names. The skill contains no scripts, hooks or servers.
 In Claude Code: `/plugin install lox-security --marketplace Extelligence-ai/lox-security`. For Codex, and for the command line, see the
 [main README](https://github.com/Extelligence-ai/lox-security#use-it-from-claude-code-or-codex).
 
-Licence: Apache-2.0.
+Licence: Apache-2.0. [Terms](https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md), [privacy](https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md).

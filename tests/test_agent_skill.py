@@ -190,6 +190,18 @@ def test_manifests_agree():
         assert (source if isinstance(source, str) else source["path"]) == "./plugin"
 
 
+def test_terms_and_privacy_pages_exist_and_are_linked():
+    main = "https://github.com/Extelligence-ai/lox-security/blob/main/"
+    claude, codex = load("plugin/.claude-plugin/plugin.json"), load("plugin/.codex-plugin/plugin.json")["interface"]
+    assert claude["termsOfServiceUrl"] == codex["termsOfServiceURL"] == main + "TERMS.md"
+    assert claude["privacyPolicyUrl"] == codex["privacyPolicyURL"] == main + "PRIVACY.md"
+    for name in ("TERMS.md", "PRIVACY.md"):
+        text = (ROOT / name).read_text()
+        assert re.search(r"^Last updated: \w+ \d+, \d{4}$", text, re.M)
+        for target in re.findall(r"\]\((?!https:)([^)#]+)", text):
+            assert (ROOT / target).is_file(), f"{name}: {target}"
+
+
 def test_icon_fits_both_directories():
     codex = load("plugin/.codex-plugin/plugin.json")["interface"]
     for path in {load("plugin/.claude-plugin/plugin.json")["icon"], codex["logo"], codex["composerIcon"]}:

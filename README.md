@@ -85,4 +85,5 @@ uv run pytest -q                                  # Release Proof and the agent 
 ## Licence
 
 Apache-2.0: [LICENSE](https://github.com/Extelligence-ai/lox-security/blob/main/LICENSE), [NOTICE](https://github.com/Extelligence-ai/lox-security/blob/main/NOTICE). Dependencies keep their own licences: [THIRD_PARTY_NOTICES.md](https://github.com/Extelligence-ai/lox-security/blob/main/THIRD_PARTY_NOTICES.md).
-Report security problems as [SECURITY.md](https://github.com/Extelligence-ai/lox-security/blob/main/SECURITY.md) says. To help, see [CONTRIBUTING.md](https://github.com/Extelligence-ai/lox-security/blob/main/CONTRIBUTING.md).
+Report security problems as [SECURITY.md](https://github.com/Extelligence-ai/lox-security/blob/main/SECURITY.md) says. [Terms](https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md) and [privacy](https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md).
+To help, see [CONTRIBUTING.md](https://github.com/Extelligence-ai/lox-security/blob/main/CONTRIBUTING.md).
