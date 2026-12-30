@@ -1,0 +1,15 @@
+{
+  "name": "lox-security",
+  "description": "Lox: security checks for robots that run ROS 2 and containers. Beta, detect only.",
+  "owner": {
+    "name": "Extelligence",
+    "url": "https://github.com/Extelligence-ai"
+  },
+  "plugins": [
+    {
+      "name": "lox-security",
+      "source": "./plugin",
+      "description": "Ask who can command your ROS 2 robot, and whether it runs only the software and models its owner approved. Beta, detect only."
+    }
+  ]
+}

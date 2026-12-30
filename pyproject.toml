@@ -57,7 +57,7 @@ lox-release-signer = { workspace = true }
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
-testpaths = ["release_proof/robot/tests", "release_proof/owner/tests"]
+testpaths = ["release_proof/robot/tests", "release_proof/owner/tests", "tests"]
 
 # Bagel's rule families, without type annotations (ANN), docstrings (D), printing (T20) and complexity (C90, PLR09).
 [tool.ruff]

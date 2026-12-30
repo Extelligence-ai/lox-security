@@ -58,11 +58,27 @@ command_watch/robot/demo/run.sh                                  # an unapproved
 
 They need Docker with Compose and uv. The Release Proof demo also needs `docker pull registry:2`.
 
+## Use it from Claude Code or Codex
+
+A [skill](https://github.com/Extelligence-ai/lox-security/blob/main/plugin/README.md) teaches a coding agent to install Lox, prepare the approved list with you, run
+both checks and explain what they say. Run the agent on the robot, or on a machine on its network with ROS 2.
+
+```bash
+claude plugin marketplace add Extelligence-ai/lox-security      # Claude Code
+claude plugin install lox-security@lox-security
+
+codex plugin marketplace add Extelligence-ai/lox-security       # Codex
+codex plugin add lox-security@lox-security
+```
+
+Then start a new session and ask "Who can move this robot right now?". It asks before it installs anything, and you approve programs and
+releases, not the agent. A sandbox that limits the network hides the robot, so allow these commands to run outside it.
+
 ## Tests
 
 ```bash
 docker run --rm -v "$PWD/command_watch/robot":/lox:ro -w /lox -e PYTHONDONTWRITEBYTECODE=1 ros:jazzy-ros-core python3 -m pytest -p no:cacheprovider -q tests
-uv run pytest -q                                  # Release Proof
+uv run pytest -q                                  # Release Proof and the agent skill
 (cd bagel_addon/addon && uv run pytest -q)
 ```
 
