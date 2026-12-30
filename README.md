@@ -22,7 +22,7 @@ Neither is in the ROS package index. Lox has nothing to do with the PyPI package
 
 ```bash
 python3 -m venv --system-site-packages ~/lox               # the option lets it find ROS 2's own Python packages
-~/lox/bin/pip install lox-security==0.1.0
+~/lox/bin/pip install lox-security==0.1.0 -c https://raw.githubusercontent.com/Extelligence-ai/lox-security/main/constraints/lox-security-0.1.0.txt
 ~/lox/bin/lox-command-watch who                            # in a shell where ROS 2 is sourced
 ~/lox/bin/lox-verify --help
 ```
@@ -31,8 +31,14 @@ python3 -m venv --system-site-packages ~/lox               # the option lets it 
 it found; [its README](https://github.com/Extelligence-ai/lox-security/blob/main/bagel_addon/addon/README.md) has the line that connects it to the assistant:
 
 ```bash
-uvx lox-bagel@0.1.0 --lox-dir /var/log/lox --check        # a copy of the robot's Lox folder; it may still be empty
+# The folder is a copy of the robot's Lox folder; it may still be empty.
+uvx --constraints https://raw.githubusercontent.com/Extelligence-ai/lox-security/main/constraints/lox-bagel-0.1.0.txt lox-bagel@0.1.0 --lox-dir /var/log/lox --check
 ```
+
+The two lists in [constraints](https://github.com/Extelligence-ai/lox-security/tree/main/constraints) hold the exact versions of the
+other packages that this version was tested with, on Python 3.10, 3.11 and 3.12. Without them, pip and uv take the newest ones that
+the package allows, which we may not have tested. To use the list in the assistant's line too, download it and give
+`--constraints` its full path, so that the assistant can start without a network. ROS 2's own packages are not in the lists.
 
 Everything below runs from a copy of this repository.
 
