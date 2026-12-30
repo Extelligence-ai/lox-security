@@ -262,12 +262,73 @@ again restarts: 8, findings: none
 
 191 unit tests pass, and 9 for the signed list among those of Release Proof.
 
+## Copied keys (30 December 2026)
+
+`demo/takeover.sh OUTPUT_DIR shared`: ROS 2 security on, a list from `learn`, load average about 300. The real node keeps running, and a second program with its key joins for 12 s.
+Fast DDS, two runs; output of the second, shortened:
+
+```
+beside the real node: another machine with a copy of its key that sends no command: 4 tried, 4 caught: {'shared_identity, high': 4}; other: none
+  seconds after it appeared: median 7.41, max 8.71
+  example: sim-robot-01: 2 running programs hold the key of /nav, and 1 may: /collision_monitor from 10.213.12.18 and /camera_viewer from 10.213.12.17; the key may have been copied, and can command /cmd_vel; no motion yet
+beside the real node: the same, without the usual ROS 2 topics: 4 tried, 4 caught: {'shared_identity, high': 4}; other: none
+beside the real node: the same as the first, on the same machine: 4 tried, 4 caught: {'shared_identity, high': 4}; other: none
+beside the real node: a second copy of its program and key on the same machine: 4 tried, 4 caught: {'unapproved_origin, high': 4}; other: {'shared_identity, high': 4}
+beside the real node: the same as the first, with a list that does not say how many may hold a key: 4 tried, 4 caught: {'shared_identity, low': 4}; other: none
+beside the real node: the same as the first, where the owner allows two programs with this key: 4 tried, 4 caught: {'shared_identity, high': 4}; other: none
+clean restarts: 20, findings: none; noted as ordinary: 20 {'said_goodbye': 20}
+crash restarts: 20, findings: none; noted as ordinary: 20 {'is_still_listed': 20}
+containers restarts: 13, findings: none; noted as ordinary: 13 {'said_goodbye': 9, 'is_still_listed': 4}
+```
+
+| | Fast DDS | Cyclone DDS |
+|---|---|---|
+| Second holder of the key, one allowed (two allowed: a third) | 40 of 40, high confidence | **14 of 16**, high |
+| The same with a list that has no `holders` | 8 of 8, low | not run |
+| Seconds until reported | median about 7, max 9 | median about 9, max 12.5 |
+| Findings in restarts | 0 in 106 | 0 in 40 |
+
+- Cyclone announces a program about every 8 s, so the two that were missed left before the proof was complete. One that stays is reported.
+- The first run gave one false `unapproved_origin` of high confidence in each group of 20 restarts, because the script had approved a node started in one way and then
+  started it in another. The script now approves the way it is started; the watcher was right.
+- A mistake found with Cyclone, and fixed: `learn` could write that 0 programs may hold a key, and `watch` refused that list. Two runs without a watcher because of it are left out.
+- With 146 restarts and no finding, the true rate could still be about 2%.
+
+`demo/hardware.sh`: keys in a PKCS#11 module in software and in a **simulated** TPM. Shortened output:
+
+```
+== What sros2 makes by default
+Warning: the private key of /base, /nav can be read by every user of this computer, who can then pass for that program: chmod 600 the file, or 700 the keystore's folder
+Warning: the key that signs all others is here (/keys/private/ca.key.pem, readable by every user of this computer): with it anybody can make a key for any program. Keep it off the robot
+Warning: the private key of /base, /nav is an ordinary file, not in a TPM or other PKCS#11 module, so it can be copied
+== With the key of /nav in the module (softhsm)
+KEYS: nothing to warn about
+Fast DDS, key in the module, PIN from FASTDDS_PKCS11_PIN: joined, and the robot heard it
+Fast DDS, wrong PIN: did not join: The private key was not found
+Fast DDS, with a useless key.pem beside key.p11: joined, and the robot heard it
+Cyclone DDS, key in the module: did not join: could not find all security files
+Cyclone DDS, with key.pem beside key.p11: joined, and the robot heard it
+== With the key of /nav in the module (tpm)
+KEYS: nothing to warn about
+Fast DDS, key in the module, PIN from FASTDDS_PKCS11_PIN: joined, and the robot heard it
+Fast DDS, wrong PIN: did not join: The private key was not found
+```
+
+**The earlier measurements again with this version:** `names`, `keys` and `started` modes with four rounds, and `demo/measure.sh`. Same results: 60 of 60 attacks caught (median 190 ms); other machine 12 of 12 high; other key 12 of 12 high, no key where it is let in 4 of 4 high;
+a stolen key from another machine 4 of 4 and, now that `learn` also proposes the parent process, by hand on the same machine 4 of 4 high. Still 0 of 4 on the same machine and 0 of 4 with the freed address when only names are approved.
+0 high-confidence findings in 173 restarts, 1 low (containers that swapped addresses).
+
+213 unit tests pass.
+
 ## Not run
+
+A real TPM or hardware module; a key made inside one; how much slower programs join with one; copied keys on a robot with Nav2, where one process holds many nodes.
+
 
 Podman, Kubernetes; Docker on a robot computer instead of Docker Desktop; a real computer's boot, where the
 network can come up late; a release signed by several people.
 
-An attack on the DDS vendors' own check of keys; a robot whose nodes share one enclave; security with Nav2.
+An attack on the DDS vendors' own check of keys; a robot whose many nodes all share one enclave; security with Nav2.
 
 A real Slack address or any other real web address; `who` on a real robot or with other ROS 2 releases.
 

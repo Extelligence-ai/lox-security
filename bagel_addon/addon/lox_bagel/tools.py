@@ -48,6 +48,11 @@ RULES = {
         "a program using an approved name that was there before Lox",
         "It uses an approved name, but it was already running when Lox started, although the robot's software should start after Lox.",
     ),
+    "shared_identity": (
+        "more running programs with the same security key than the owner allows",
+        "Several programs ran at the same time with one ROS 2 security key, more than the owner allows. An ordinary restart does "
+        "not look like this. One of them may use a copied key.",
+    ),
 }
 LEFT = "a program that left before saying which one it is"
 WHY_LOW = (
@@ -67,6 +72,11 @@ LOW = {
         "a program using an approved name that was there before Lox",
         "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that started "
         "first, or the robot's own software, started before Lox by mistake.",
+    ),
+    "shared_identity": (
+        "programs that share one security key",
+        "Confidence is low because there are two explanations, and Lox cannot tell which is right: a copied key, or an "
+        "owner who lets several programs share one key without saying so in the approved list.",
     ),
     "unapproved_origin": (
         "a program using an approved name whose origin could not be seen",
@@ -156,6 +166,10 @@ def _watch_state(watch) -> str:
     )
 
 
+def _could(f) -> str:
+    return f"could command {mark(f.topic)}" if f.topic else "held a key of the robot"
+
+
 def _command_summary(f) -> dict[str, Any]:
     more = {"why_low": _why_low(f)} if f.low else {}
     gone = f.low and f.rule == "unidentified_publisher"
@@ -169,7 +183,7 @@ def _command_summary(f) -> dict[str, Any]:
         "robot": mark(f.robot),
         "what": _kind(f),
         "name_it_gave": mark(f.name) if f.name else None,
-        "command_topic": mark(f.topic),
+        "command_topic": mark(f.topic) if f.topic else None,
         "motion": _motion(f),
         "last_report": left or "it was still there",
     }
@@ -231,8 +245,8 @@ class Answers:
                 return ""
             f = some[0]
             return (
-                f" The newest{' of those' if only_motion else ''} appeared at {moment(f.first_seen)}: {_who(f)} could "
-                f"command {mark(f.topic)}, and {_motion(f)}. This does not prove that it moved the robot."
+                f" The newest{' of those' if only_motion else ''} appeared at {moment(f.first_seen)}: {_who(f)} {_could(f)}, "
+                f"and {_motion(f)}. This does not prove that it moved the robot."
             )
 
         if command:
@@ -292,7 +306,7 @@ class Answers:
             _why_low(f) if f.low else RULES.get(f.rule, ("", "This version of the add-on does not know this rule."))[1]
         )
         answer = (
-            f"At {moment(f.first_seen)}, {_who(f)} could command {mark(f.topic)} on robot {mark(f.robot)}. "
+            f"At {moment(f.first_seen)}, {_who(f)} {_could(f)} on robot {mark(f.robot)}. "
             f"{meaning} About motion: {_motion(f)}."
         )
         evidence = {
@@ -526,11 +540,13 @@ class Answers:
                     "program was moved or updated on purpose, its owner can change the list.",
                     "present_at_start": "Check that the robot's own software is set up to start after Lox. If it is, find out "
                     "what started this program.",
+                    "shared_identity": "Find each program that holds the key; the finding lists them with their addresses. If one is "
+                    "not the owner's, treat the key as stolen: make a new one, and withdraw the old. If all are, give each its own.",
                     "unapproved_identity": "Find out which program holds the key named in the finding. If the owner gave the "
                     "program a new enclave on purpose, they can change the list. If not, treat that key as misused.",
                 }.get(f.rule, "Find out which machine it runs on: ordinary robot programs give a name.")
             )
-            if f.rule != "unapproved_identity":  # that one is only possible with it on
+            if f.rule not in ("unapproved_identity", "shared_identity"):  # that one is only possible with it on
                 steps.append("To stop forged names, plan for ROS 2 security (SROS 2). Lox only detects.")
         else:
             code = f.raw.get("code")

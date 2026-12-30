@@ -6,16 +6,18 @@ import uuid
 from collections import namedtuple
 from dataclasses import dataclass, field
 
+from .holders import Holders
 from .identity import OFF, PROVEN, Security, key_id, key_id_of
 from .process import NO_COMPOSE
 
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
 REPLACED, ORIGIN, IDENTITY = "replaced_publisher", "unapproved_origin", "unapproved_identity"
-PRESENT = "present_at_start"
+PRESENT, SHARED = "present_at_start", "shared_identity"
 _FIRST_GONE = "the first program of this name was gone before its address was known"
 _FIRST_EARLY = "the first program of this name was there before the watcher, so it may have been the wrong one"
 _WHY_PRESENT = "the robot's own software may have been started before the watcher"
+_WHY_SHARED = "the list does not say how many programs may hold this key, so its owner may share it on purpose"
 _WHY_LOW = (
     "it could be a stranger that left within about a second, or an approved node's replacement that died right "
     "after a crash"
@@ -120,6 +122,7 @@ class Engine:
         self.latest = {
             t: {} for t in policy.topics
         }  # approved name -> its newest (first seen, endpoint ID), and when the name was last seen
+        self.holders, self.shared = Holders(origin), {}  # and key ID -> the programs that share it, as last looked
         self.deaf = {}  # topic -> last time no listener was visible
         self.heard = {}  # topic -> last time a listener was visible
         self.open = {}
@@ -139,8 +142,9 @@ class Engine:
         for f in self.open.values():
             f.peak = (max(f.peak[0], linear), max(f.peak[1], angular))
 
-    def observe(self, now, graph):
-        """Take one look at the graph: topic -> (publisher endpoints, number of listeners)."""
+    def observe(self, now, graph, others=()):
+        """Take one look at the graph: topic -> (publisher endpoints, number of listeners). ``others``: endpoints of
+        programs on any other topic, to find out who holds a key."""
         self.started = now if self.started is None else self.started
         out, active = [], {}
         for topic, (endpoints, listeners) in graph.items():
@@ -150,6 +154,11 @@ class Engine:
                 self.deaf[topic] = now
             out += self._track(now, topic, endpoints)
             active.update(self._judge(now, topic))
+        if self.security.state != OFF:
+            self.holders.see(now, [*(e for endpoints, _ in graph.values() for e in endpoints), *others])
+            shared, notes = self._sharing(now)
+            active.update(shared)
+            out += notes
         if self.ready(now) and not self.told:
             self.told = True
             out += self._already_there(now)
@@ -173,7 +182,7 @@ class Engine:
         for key, f in list(self.open.items()):
             if key in active:
                 continue
-            if self.heard.get(f.topic) != now:
+            if f.topic and self.heard.get(f.topic) != now:
                 f.last = max(f.last, now - self.s["poll_s"])  # we cannot see the robot, so we cannot say it left
             elif now - f.last >= self.s["clear_after_s"]:
                 del self.open[key]
@@ -216,6 +225,67 @@ class Engine:
             }
         ]
 
+    def _sharing(self, now):
+        """Keys that more programs hold than may: findings for the keys in the list, notes for all others."""
+        together = self.holders.together(now, self.s["shared_key_s"], self.s["restart_grace_s"])
+        bad, notes, before, self.shared = {}, [], self.shared, {}
+        for key, programs in together.items():
+            looking = (o for p in programs if now - p.first < self.s["origin_grace_s"] and (o := self.origin(p.gid)))
+            if len(programs) < 2 or any(o.pending for o in looking):
+                continue  # two that turn out to be one process are one holder
+            self.shared[key] = programs
+            allowed, said, topic = self._may_hold(key)
+            if allowed is not None and len(programs) <= allowed:
+                continue
+            who = " and ".join(self._program_words(p) for p in programs[-3:])
+            what = f"{len(programs)} running programs hold the key of {self.security.label(key)}"
+            if allowed is None:
+                if key not in before:
+                    words = f"{what}: {who}. The list says nothing about this key"
+                    notes.append(self._note(now, None, programs[-1].gid, None, words, shared_key=self._shared(key)))
+                continue
+            what += f", and {allowed} may" if said else ""
+            unsure = "" if said else _WHY_SHARED
+            if self.security.state != PROVEN:
+                unsure = "; ".join(x for x in (unsure, "keys are not proven here") if x)
+            confidence = "low" if unsure else "high"
+            p = programs[-1]  # the newest is the news
+            verdict = (SHARED, confidence, f"{what}: {who}", unsure)
+            s = _Seen(p.first, self.wall(p.first), p.clean, p.type, p.name, verdict=verdict)
+            bad[SHARED, topic, key, confidence] = {p.gid: s}
+        return bad, notes
+
+    def _may_hold(self, key):
+        """(programs that may hold this key or None if the list does not know it, whether the list says that number,
+        a command topic for which the key is approved)."""
+        said = max((n for i, n in self.policy.holders.items() if key_id_of(i) == key), default=None)
+        nodes, topic = {}, None
+        for t, names in self.policy.identities.items():
+            for name in (n for n, i in names.items() if key_id_of(i) == key):
+                nodes[name] = max(nodes.get(name, 0), self.policy.topics[t][name])
+                topic = topic or t
+        return said or sum(nodes.values()) or None, said is not None, topic
+
+    def _program_words(self, p):
+        origin = self.origin(p.gid)
+        return f"{p.name or 'one without a node name'} from {origin.words() if origin else 'an unknown address'}"
+
+    def _shared(self, key):
+        allowed, said, _ = self._may_hold(key)
+        return {
+            "enclave_or_key": self.security.label(key),
+            "allowed": allowed if said else None,
+            "programs": [
+                {
+                    "node": p.name,
+                    "endpoint": p.gid,
+                    "first_seen_unix": self.wall(p.first),
+                    "origin": o.record() if (o := self.origin(p.gid)) else None,
+                }
+                for p in self.shared[key]
+            ],
+        }
+
     def status(self, now):
         commanders = {}
         for topic, seen in self.seen.items():
@@ -242,6 +312,7 @@ class Engine:
             "open_findings": [f.id for f in self.open.values()],
             "suppressed": self.suppressed,
             "ready": self.ready(now),
+            **({"shared_keys": [self._shared(k) for k in sorted(self.shared)]} if self.security.state != OFF else {}),
         }
 
     def _track(self, now, topic, endpoints):
@@ -378,7 +449,7 @@ class Engine:
             "topic": topic,
             "endpoint": gid,
             "time_unix": self.wall(now),
-            "first_seen_unix": s.at,
+            "first_seen_unix": s.at if s else self.wall(now),
             **more,
             "message": f"{self.policy.robot}: {words}",
         }
@@ -436,13 +507,13 @@ class Engine:
         rule, topic, identity, confidence = key
         gid, s = max(publishers.items(), key=lambda x: x[1].first)  # the newest is the news
         left = rule == UNIDENTIFIED and confidence == "low"
-        what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN, IDENTITY) else ("", _WHY_LOW if left else "")
+        what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN, IDENTITY, SHARED) else ("", _WHY_LOW if left else "")
         if rule == PRESENT:
             what, unsure = "which was already there when the watcher started", _WHY_PRESENT
         return _Finding(
             rule,
             topic,
-            None if rule == UNIDENTIFIED else identity,
+            None if rule == UNIDENTIFIED else s.name if rule == SHARED else identity,
             s.first,
             s.at,
             s.first if s.clean is None else s.clean,
@@ -452,7 +523,7 @@ class Engine:
             what,
             unsure,
             left,
-            self._evidence(topic, gid, s) if rule == REPLACED else None,
+            self._evidence(topic, gid, s) if rule == REPLACED else self._shared(identity) if rule == SHARED else None,
             self.origin(gid),
             peak=self.speed if self.moving else (0.0, 0.0),
         )
@@ -498,6 +569,7 @@ class Engine:
             ORIGIN: f"a publisher named {f.name}, {f.what},",
             IDENTITY: f"a publisher named {f.name}, {f.what},",
             PRESENT: f"a publisher named {f.name}, {f.what},",
+            SHARED: f.what,
         }[f.rule]
         what = {"opened": "can command", "motion": "can command", "closed": "no longer seen on"}[event]
         message = f"{who} {what} {f.topic}; {words}"
@@ -507,6 +579,10 @@ class Engine:
         elif f.rule in (REPLACED, ORIGIN, IDENTITY, PRESENT):
             doubt = f.unsure or ("an ordinary restart does not look like this" if f.rule == REPLACED else "")
             message = f"{who} {what} {f.topic}; {doubt + '; ' if doubt else ''}{words}"
+        elif f.rule == SHARED:
+            use = "is no longer shared" if event == "closed" else "may have been copied"
+            can = f", and can command {f.topic}" if f.topic and event != "closed" else ""
+            message = f"{who}; the key {use}{can}; {f.unsure + '; ' if f.unsure else ''}{words}"
         if f.confidence == "low":
             message = f"LOW CONFIDENCE: {message}"
         found = {
@@ -526,7 +602,7 @@ class Engine:
                 "endpoints": [{"id": g, "first_seen_unix": at} for g, at in f.endpoints.items()],
             },
             "approved_present": sorted(
-                {s.name for s in self.seen[f.topic].values() if s.name in self.policy.topics[f.topic]}
+                {s.name for s in self.seen.get(f.topic, {}).values() if s.name in self.policy.topics[f.topic]}
             ),
             "motion": motion,
             "message": f"{self.policy.robot}: {message}",
@@ -541,7 +617,7 @@ class Engine:
         if f.unsure:
             found["low_confidence_reason"] = f.unsure
         if f.evidence:
-            found["replacement"] = f.evidence
+            found["shared_key" if f.rule == SHARED else "replacement"] = f.evidence
         return found
 
     def _health(self, now):

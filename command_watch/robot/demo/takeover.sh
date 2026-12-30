@@ -4,6 +4,7 @@
 #   takeover.sh OUTPUT_DIR origins    the origin that `learn` proposes is approved too; thirteen robots
 #   takeover.sh OUTPUT_DIR keys       ROS 2 security is on, and the key that `learn` proposes is approved too; eleven robots
 #   takeover.sh OUTPUT_DIR started    how it was started is approved: the watcher may use /proc and the Docker socket; ten robots
+#   takeover.sh OUTPUT_DIR shared     a second program holds the real node's key while the real node runs; nine robots, two minutes
 set -euo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd) mode=${2:-names}
 cd "$(dirname "$0")"
@@ -26,7 +27,7 @@ watch() { # start the watcher; in "origins" mode, learn first, from the same pla
     "${dc[@]}" run --rm -T watcher python3 -m lox_command_watch learn --robot sim-robot-01 --topic /cmd_vel \
       --motion-topic /odom --seconds 8 --out /data/proposed.yaml >/dev/null 2>&1
     "${dc[@]}" run --rm -T watcher sed -e 's/^approved_by: .*/approved_by: demo owner/' \
-      ${fixed:+-e "s|address: .*|address: $(tool hostname -i)|"} /data/proposed.yaml > "$out/$name.yaml"
+      ${fixed:+-e "s|address: .*|address: $(tool hostname -i)|"} ${old_list:+-e "/^holders:/,/^motion:/{/^motion:/!d;}"} /data/proposed.yaml > "$out/$name.yaml"
     "${dc[@]}" run --rm -T watcher sh -c 'cat > /data/approved.yaml' < "$out/$name.yaml"
   fi
   "${dc[@]}" up -d watcher; sleep 6 # long enough to hear the real node, which announces itself every 3 s
@@ -34,14 +35,14 @@ watch() { # start the watcher; in "origins" mode, learn first, from the same pla
 real() { tool python3 demo/controller.py >/dev/null 2>&1 & sleep "$1"; }
 kill_real() { tool pkill -KILL -f demo/controller.py; }
 make_keys() { # before the robot, which needs one; so in a container that does not share the robot's network
-  [ "$mode" = keys ] || return 0
+  [ "$mode" = keys ] || [ "$mode" = shared ] || return 0
   docker compose -p "lox-take-$name-$$" ${files/-f onehost.yaml/} --progress quiet run --rm -T tool \
     demo/secure/keystore.sh /data/keys ${open:+open} >/dev/null 2>&1
 }
 begin() {
   make_keys
   "${dc[@]}" --profile tool --profile rogue run -d --name "$name-$$-rogue" rogue sleep infinity >/dev/null
-  "${dc[@]}" up -d robot tool; real 3; watch
+  "${dc[@]}" up -d robot tool; real 3; [ -z "${two:-}" ] || real 3; watch
 }
 takeover() { # the container the impostor runs in, then its program
   local where=$1; shift
@@ -90,10 +91,10 @@ stolen_key() { rogue env ROS_SECURITY_ENCLAVE_OVERRIDE=/nav "${impostor[@]}" 2>/
 other_key() { rogue "${impostor[@]}" 2>/dev/null; }
 restarts() {
   make_keys
-  "${dc[@]}" up -d robot; [ "$mode" = names ] || "${dc[@]}" up -d tool
-  [ "$mode" = names ] || real 3
-  watch; [ "$mode" = names ] || kill_real
-  "${dc[@]}" run --rm -T -e ROS_SECURITY_ENCLAVE_OVERRIDE=/nav rogue python3 demo/loops.py "$1" 20 2> >(grep -v 'security directory' >&2)
+  "${dc[@]}" up -d robot
+  loops() { "${dc[@]}" run --rm -T -e ROS_SECURITY_ENCLAVE_OVERRIDE=/nav rogue python3 demo/loops.py "$@" 2> >(grep -v 'security directory' >&2); }
+  if [ "$mode" = names ]; then watch; loops "$1" 20
+  else loops "$1" 20 45 & sleep 5; watch; wait $!; fi # learn the first one: the others are started in the same way
 }
 # "started" mode: the real node is the service `controller`, as on a robot whose parts are containers.
 again() { "${dc[@]}" up -d controller; sleep 6; }
@@ -128,6 +129,7 @@ supervised() { # the program is restarted inside its container by the same paren
   sleep 33; "${dc[@]}" logs --no-log-prefix controller | grep '"restart"'
 }
 containers() { # every way a container comes back, with its address after each
+  make_keys
   "${dc[@]}" up -d robot controller; watch
   step() {
     printf '{"restart": "%s", "address": "%s"}\n' "$1" "$("${dc[@]}" exec -T controller hostname -i)"; sleep 3
@@ -138,6 +140,21 @@ containers() { # every way a container comes back, with its address after each
     "${dc[@]}" up -d --force-recreate -t 1 controller; step recreate
   done
   "${dc[@]}" stop -t 1 robot controller; "${dc[@]}" start robot; "${dc[@]}" start controller; step "whole robot, other order"
+}
+# "shared" mode: the real node keeps running; the other program stays for 12 s, because two that overlap briefly are no finding.
+beside() { # what the other program is
+  begin
+  for _ in $(seq "$rounds"); do rogue env ROS_SECURITY_ENCLAVE_OVERRIDE=/nav "$@" 2>/dev/null; sleep 7; done
+  docker rm -f "$name-$$-rogue" >/dev/null
+}
+copied_program() {
+  begin
+  for _ in $(seq "$rounds"); do
+    local from; from=$(now)
+    rogue env HOME=/tmp ROS_LOG_DIR=/tmp/twin ROS_SECURITY_ENCLAVE_OVERRIDE=/nav timeout 13 python3 demo/controller.py >/dev/null 2>&1 || true
+    printf '{"appeared": %s, "left": %s}\n' "$from" "$(now)"; sleep 7
+  done
+  docker rm -f "$name-$$-rogue" >/dev/null
 }
 lan="-f compose.yaml -f lan.yaml" bridge="-f compose.yaml" onehost="-f compose.yaml -f onehost.yaml" pids=() n=0
 net=${NET:-10.213.12} # the first three numbers of the addresses to use
@@ -160,6 +177,19 @@ if [ "$mode" = keys ]; then
   enclave=/nav run copied "$onehost $keys" takeover twin
   run clean "$onehost $keys" restarts clean
   run crash "$onehost $keys" restarts crash
+  finish
+fi
+if [ "$mode" = shared ]; then
+  keys="-f secure/compose.yaml"
+  run spy "$lan $keys" beside python3 demo/spy.py 12
+  run silent "$lan $keys" beside python3 demo/spy.py 12 silent
+  run spyhere "$onehost $keys" beside python3 demo/spy.py 12
+  run second "$onehost $keys" copied_program
+  old_list=1 run oldlist "$lan $keys" beside python3 demo/spy.py 12
+  two=1 run third "$lan $keys" beside python3 demo/spy.py 12
+  run clean "$onehost $keys" restarts clean
+  run crash "$onehost $keys" restarts crash
+  run containers "$bridge $keys" containers
   finish
 fi
 if [ "$mode" = started ]; then

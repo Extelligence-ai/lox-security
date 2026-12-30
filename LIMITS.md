@@ -17,9 +17,11 @@
   container that stopped: then it is caught only if the watcher can see processes or containers. Beside the real program, on the same machine, it takes about 30 s.
 - An impostor that was there before the watcher saw the real program is caught with high confidence only if the approved list says where the program runs
   (`origin`). If Lox is set up to start first (`--starts-first`), it is otherwise reported with low confidence. One that also forges its network address is not caught.
-- **With ROS 2 security on**, a forged name with another key is reported at once if the list has an `identity`. Not caught: a stolen copy of
-  the approved key used on the same machine, another node that shares the approved enclave, and a certificate made by someone who has the
-  keystore's CA key. A program without a key is kept out by DDS, so Lox does not report the attempt.
+- **With ROS 2 security on**, a forged name with another key is reported at once if the list has an `identity`. Two running programs with
+  one key are reported too, unless the list allows them. Not caught: a stolen copy of the approved key used on the same machine while the real program is stopped, another node that shares the approved enclave, and a certificate made by someone who has the
+  keystore's CA key. It cannot tell which of two holders is the thief, and one that stays for less than about 5 s is missed. A program without a key is kept out by DDS, so Lox does not report the attempt.
+- **Keys in hardware** work with Fast DDS, tried with a module in software and a simulated TPM, not with a real one. With Cyclone DDS on Jazzy they do not. Hardware stops copying a
+  key, not using it on that computer. `check --keystore` sees file permissions, not access control lists.
 - A signed approved list stops somebody who can write files. Somebody who is root can change how Lox is started or which keys it trusts.
 - **To see processes and containers the watcher needs much access**: root on the robot's processes, and the Docker socket, which gives control of the
   machine. Someone who controls Docker or is root can copy everything it compares. A program or library changed inside the approved

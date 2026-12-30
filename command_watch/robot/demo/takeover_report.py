@@ -42,6 +42,12 @@ for kind, where in (
     ("impostor", "a program that started before Lox at boot"),
     ("impostor_names", "the same, with only the name approved"),
     ("away", "a program that came while the watcher was stopped, with only the name approved"),
+    ("spy", "beside the real node: another machine with a copy of its key that sends no command"),
+    ("silent", "beside the real node: the same, without the usual ROS 2 topics"),
+    ("spyhere", "beside the real node: the same as the first, on the same machine"),
+    ("second", "beside the real node: a second copy of its program and key on the same machine"),
+    ("oldlist", "beside the real node: the same as the first, with a list that does not say how many may hold a key"),
+    ("third", "beside the real node: the same as the first, where the owner allows two programs with this key"),
     ("bridge", "another container on the same bridge"),
     ("fixed", "another container on the same bridge, only the real one's address approved"),
     ("freed", "a new container on the same bridge that may get the freed address"),
@@ -68,7 +74,7 @@ for kind, where in (
                 caught.append((a, f))
         other += found
     print(
-        f"takeover from {where}: {tried} tried, {len(caught)} caught: {kinds(f for _, f in caught)}; other: {kinds(other)}"
+        f"{'' if where.startswith('beside') else 'takeover from '}{where}: {tried} tried, {len(caught)} caught: {kinds(f for _, f in caught)}; other: {kinds(other)}"
     )
     if False in reached:
         print(f"  the robot heard {reached.count(True)} of them")
