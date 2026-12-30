@@ -118,6 +118,14 @@ def test_an_unapproved_origin_is_explained(lox, answers, confidence, words):
     assert any("approved list" in x for x in answers.next_steps(finding_id(answers))["steps"])
 
 
+def test_an_unapproved_identity_is_explained(lox, answers):
+    change = {"rule": "unapproved_identity"}
+    write_lines(lox / "events.jsonl", [e | change for e in lox_events()[0] if e["kind"] == "finding"])
+    assert "does not hold the ROS 2 security key" in answers.explain(finding_id(answers))["answer"]
+    steps = answers.next_steps(finding_id(answers))["steps"]
+    assert any("holds the key named" in x for x in steps) and not any("plan for ROS 2 security" in x for x in steps)
+
+
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
     write_lines(

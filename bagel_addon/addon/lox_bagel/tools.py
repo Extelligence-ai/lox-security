@@ -39,6 +39,11 @@ RULES = {
         "a program using an approved name from a place that is not approved",
         "It uses an approved name, but its network address, program file or user is not the one the owner approved.",
     ),
+    "unapproved_identity": (
+        "a program using an approved name with a security key that is not approved",
+        "It uses an approved name, but it does not hold the ROS 2 security key the owner approved for that name. An ordinary "
+        "restart keeps the key.",
+    ),
 }
 LEFT = "a program that left before saying which one it is"
 WHY_LOW = (
@@ -510,9 +515,12 @@ class Answers:
                     "program was moved there on purpose, restart Lox Command Watch so that it learns the new address.",
                     "unapproved_origin": "Compare where it ran, in the finding, with the owner's approved list. If the "
                     "program was moved or updated on purpose, its owner can change the list.",
+                    "unapproved_identity": "Find out which program holds the key named in the finding. If the owner gave the "
+                    "program a new enclave on purpose, they can change the list. If not, treat that key as misused.",
                 }.get(f.rule, "Find out which machine it runs on: ordinary robot programs give a name.")
             )
-            steps.append("To stop forged names, plan for ROS 2 security (SROS 2). Lox only detects.")
+            if f.rule != "unapproved_identity":  # that one is only possible with it on
+                steps.append("To stop forged names, plan for ROS 2 security (SROS 2). Lox only detects.")
         else:
             code = f.raw.get("code")
             steps = ["If the robot could be unsafe with this software, take it out of service by your usual procedure."]

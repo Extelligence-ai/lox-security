@@ -6,9 +6,11 @@ import uuid
 from collections import namedtuple
 from dataclasses import dataclass, field
 
+from .identity import OFF, PROVEN, Security, key_id, key_id_of
+
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
-REPLACED, ORIGIN = "replaced_publisher", "unapproved_origin"
+REPLACED, ORIGIN, IDENTITY = "replaced_publisher", "unapproved_origin", "unapproved_identity"
 _WHY_LOW = (
     "it could be a stranger that left within about a second, or an approved node's replacement that died right "
     "after a crash"
@@ -68,9 +70,10 @@ def _same_program(a, b):
 
 
 class Engine:
-    def __init__(self, policy, wall, origin=lambda gid: None):
+    def __init__(self, policy, wall, origin=lambda gid: None, security=None):
         """``wall`` turns the caller's monotonic time into the timestamp written out. ``origin`` gives the
-        discovery.Origin of an endpoint ID, or None."""
+        discovery.Origin of an endpoint ID, or None. ``security`` says whether keys are proven."""
+        self.security = security or Security({})
         self.policy, self.s, self.wall, self.origin = policy, policy.settings, wall, origin
         self.seen = {t: {} for t in policy.topics}
         self.looked = {t: None for t in policy.topics}
@@ -161,6 +164,7 @@ class Engine:
                     "approved": n in self.policy.topics[topic],
                     "endpoints": g,
                     "origins": [o.record() if (o := self.origin(x)) else None for x in g],
+                    **({} if self.security.state == OFF else {"identities": [self.security.record(x) for x in g]}),
                 }
                 for n, g in sorted(by_name.items(), key=lambda x: x[0] or "")
             ]
@@ -227,6 +231,12 @@ class Engine:
         A name is all that DDS lets us compare without security, so this uses what surrounds it: which machine it
         comes from and how long the name was away. Anything one of the owner's own restarts can also do is "low".
         """
+        approved = self.policy.identities.get(topic, {}).get(s.name)
+        if approved and key_id(gid) != key_id_of(approved):
+            holds = self.security.name(gid)
+            holds = f"which holds the key of {holds}" if holds else "which showed no key"
+            s.verdict = (IDENTITY, "high", f"{holds}, while the key of {approved} was approved", "")
+            return
         origin, usual = self.origin(gid), self.usual[topic][s.name]
         where = origin.where if origin else set()
         if not where and now - s.first < self.s["origin_grace_s"]:
@@ -276,9 +286,15 @@ class Engine:
         s.verdict = (REPLACED, confidence, " and ".join(what), unsure) if what else ()
         if s.before and not what:
             left = self._how_it_left(topic, s)
+            proven = approved and self.security.state == PROVEN
             words = (
                 f"{s.name} on {topic} was replaced in what looks like an ordinary restart (the earlier one "
-                f"{left.replace('_', ' ')}); a program on the same machine that took its name would look the same"
+                f"{left.replace('_', ' ')}); "
+                + (
+                    "it proved the approved key"
+                    if proven
+                    else "a program on the same machine that took its name would look the same"
+                )
             )
             notes.append(self._note(now, topic, gid, s, words, replacement=self._evidence(topic, gid, s)))
 
@@ -339,7 +355,7 @@ class Engine:
         rule, topic, identity, confidence = key
         gid, s = max(publishers.items(), key=lambda x: x[1].first)  # the newest is the news
         left = rule == UNIDENTIFIED and confidence == "low"
-        what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN) else ("", _WHY_LOW if left else "")
+        what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN, IDENTITY) else ("", _WHY_LOW if left else "")
         return _Finding(
             rule,
             topic,
@@ -397,13 +413,14 @@ class Engine:
             DUPLICATE: f"more publishers named {f.name} than approved (one may be an impostor)",
             REPLACED: f"a new publisher named {f.name}, {f.what},",
             ORIGIN: f"a publisher named {f.name}, {f.what},",
+            IDENTITY: f"a publisher named {f.name}, {f.what},",
         }[f.rule]
         what = {"opened": "can command", "motion": "can command", "closed": "no longer seen on"}[event]
         message = f"{who} {what} {f.topic}; {words}"
         if f.left:
             closed = " (report closed)" if event == "closed" else ""
             message = f"a publisher on {f.topic} left before saying which node it is{closed}; {f.unsure}; {words}"
-        elif f.rule in (REPLACED, ORIGIN):
+        elif f.rule in (REPLACED, ORIGIN, IDENTITY):
             doubt = f.unsure or ("an ordinary restart does not look like this" if f.rule == REPLACED else "")
             message = f"{who} {what} {f.topic}; {doubt + '; ' if doubt else ''}{words}"
         if f.confidence == "low":
@@ -432,6 +449,9 @@ class Engine:
         }
         if f.origin:
             found["publisher"]["origin"] = f.origin
+        if self.security.state != OFF:
+            newest = max(f.endpoints, key=f.endpoints.get)
+            found["publisher"]["identity"] = self.security.record(newest)
         if f.unsure:
             found["low_confidence_reason"] = f.unsure
         if f.evidence:

@@ -28,6 +28,7 @@ jobs:
           ros:jazzy-ros-core python3 -m pytest -p no:cacheprovider -q tests
       - run: command_watch/robot/demo/run.sh
       - run: command_watch/robot/demo/alerts.sh
+      - run: command_watch/robot/demo/secure.sh
 
   release-proof:
     runs-on: ubuntu-latest

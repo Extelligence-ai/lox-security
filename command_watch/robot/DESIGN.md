@@ -1,6 +1,6 @@
 # Lox Command Watch: design
 
-Answers two questions for an engineer running ROS 2 mobile robots without ROS 2 security: who is
+Answers two questions for an engineer running ROS 2 mobile robots, with or without ROS 2 security: who is
 commanding this robot, and did it move after they appeared? Detect only: it creates no publisher on a
 command topic, calls no service and blocks nothing.
 
@@ -19,15 +19,17 @@ its approved list and its log file are not controlled by the attacker.
 | An approved name that is taken over from another machine, whether the real node is away or not | `replaced_publisher`, at once |
 | An approved name from a machine, program or user that the owner did not approve, also if it was there first | `unapproved_origin`, if the list has an `origin` |
 | Another program or user taking an approved name on the watcher's own machine | `replaced_publisher` or `unapproved_origin`, if the watcher can see processes |
-| The same from another container on the same bridge, or after the name was away for more than a minute | `replaced_publisher` with **low confidence** |
+| With ROS 2 security on: an approved name used with another key, or with none where the rules let that in | `unapproved_identity`, at once, if the list has an `identity` |
+| An approved name taken from another container on the same bridge, or after the name was away for more than a minute | `replaced_publisher` with **low confidence** |
 | The watcher seeing no robot, losing odometry, stopping or dying | health events, status file, `check` |
 
 | Not caught | Why |
 |---|---|
-| **A forged name on the same machine, soon after the real node stopped, by the same user and program file, or where the watcher cannot see processes** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity |
+| **A forged name on the same machine, soon after the real node stopped, by the same user and program file, or where the watcher cannot see processes** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity; see [Proven identity](#proven-identity-ros-2-security) |
 | **A forged name from a new container that got the stopped one's address** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. A fixed address for the real container prevents it |
 | A forged name that was there before the watcher started, if the list has no `origin` for it | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
 | A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
+| With ROS 2 security on: a program that has the approved node's own key, on the same machine, or shares its enclave | The key is the identity. From another machine `origin` or `replaced_publisher` still reports it |
 | Commands injected through an approved program | A web client of rosbridge, a bridge, or a topic upstream of the approved node looks like the approved node. Watch each topic in the chain |
 | A publisher that comes and goes before DDS discovery tells us, or between two polls (0.1 s) | Each program discovers the others separately, so a robot can obey a publisher we have not seen yet. See RESULTS.md |
 | A publisher that leaves before its node name arrives, while an approved publisher is away | Logged as a `note`, not a finding: an approved node shutting down looks the same, and alarming on it gave a false alarm in measurements |
@@ -43,8 +45,8 @@ its approved list and its log file are not controlled by the attacker.
   publisher was absent. `already_moving`: the robot was moving before, so nothing can be concluded.
   `not_seen`: it stayed still. `unknown`: no fresh odometry. Approved publishers present at the time are
   listed, because they may be the reason it moved.
-- **Identity is the node name; the endpoint ID is evidence.** Endpoint IDs change at every restart, so
-  they are recorded but never approved.
+- **Without ROS 2 security, identity is the node name; the endpoint ID is evidence.** Endpoint IDs change at every restart, so
+  they are recorded but never approved. With security on, the part of the ID that stands for the key can be approved.
 - **Replacement or restart?** See the section below.
 - **Restarts.** After a crash DDS keeps the old endpoint until its lease ends (20 s by default in Fast
   DDS), so old and new overlap. Two endpoints count as a duplicate only when *both* have been present for
@@ -153,3 +155,45 @@ ROS 2's own tools show none of the first three. What stays the same, as measured
   confidence. If no announcement at all is heard, the watcher is `degraded` instead of reporting every publisher.
 - **What still passes:** the same program file run by the same user (also with a library loaded into it), a container with
   the freed address, and anyone who can send packets with a forged sender address on the robot's network.
+
+## Proven identity (ROS 2 security)
+
+With ROS 2 security (SROS 2) on, every program has a private key and a certificate for its *enclave*, and DDS checks them
+before it lets the program in. The approved list can then name the enclave (`identity`), and `watch` reports an approved
+node name that comes with another key as `unapproved_identity`, high confidence, at once. A restart keeps the key.
+
+**What is compared.** ROS 2 has no call that says which certificate a publisher used. Its endpoint ID does: by the DDS
+Security specification (1.1, table 52) the ID of an authenticated program starts with a 1 bit and the first 47 bits of the SHA-256 hash of
+the certificate's subject, and the others check that in the handshake. SROS 2 makes the subject from the enclave's path, so
+the watcher can work out the ID part for `/nav`. We compared it with live programs on Fast DDS 2.14.8 and Cyclone DDS
+0.10.5: the same value on both, as calculated. For certificates with another subject the list takes the ID itself, `key:` and 12 digits.
+
+| Value | Who says so | Used |
+|---|---|---|
+| First 48 bits of the endpoint ID, security enforced | The handshake: the program holds a key certified for that subject | `identity` |
+| The same bits, security off | The program chooses them | no; shown as unauthenticated |
+| Enclave name in the announcement | The program itself, even with security on. In our test it was `/` for a program that held another enclave's key | no |
+| Node name | The program itself, even with security on: any key holder can use any node name | only together with the key |
+
+**When a key counts as proven.** The watcher's own session has to enforce it. It checks `ROS_SECURITY_ENABLE=true`,
+`ROS_SECURITY_STRATEGY=Enforce`, and in its enclave's governance file that programs without a key are refused and that messages or
+discovery data are protected, which is what `ros2 security create_keystore` writes. If not, it says that keys are not
+proven, and is `degraded` when the list has identities; it still compares and reports. If security is off and the list has
+identities, `watch` refuses to start.
+
+**What the watcher may do.** [demo/secure/lox_enclave.xml](demo/secure/lox_enclave.xml) is all it needs: publish its own three topics, read
+odometry, and the parameter services every node has. It needs no permission on a command topic, because it reads discovery and not
+commands; DDS then refuses if its key is used to send one.
+
+| Takeover of the approved name, security on | Result |
+|---|---|
+| Without a key | DDS keeps it out: the robot does not hear it, and neither does the watcher, so **there is no finding** |
+| Without a key, where the governance file lets such programs in | `unapproved_identity` |
+| With another enclave's valid key | `unapproved_identity`, on the same machine too |
+| With a copy of the approved key, from another machine | `unapproved_origin` or `replaced_publisher` |
+| With a copy of the approved key, on the same machine | **Not caught**, unless it is another program or user and the watcher can see processes |
+| By another node in the same enclave | **Not caught** by the key: give each program that commands the robot its own enclave |
+| By someone with the keystore's CA key | **Not caught** by the key: they can make a certificate for any enclave. Keep that key off the robot |
+
+We rely on the DDS vendors to check the ID against the certificate; we did not attack that check. 47 bits are enough against
+chance; making another certificate with the same bits also needs the CA to sign it.

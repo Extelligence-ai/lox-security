@@ -4,10 +4,11 @@ Tells you who can command your ROS 2 robot, and whether it moved after someone u
 Detect only: it never sends a command and never blocks one. What it can and cannot catch is in
 [DESIGN.md](DESIGN.md); read it before relying on this. In short: **node names can be forged**. An
 intruder who takes an approved name is reported if it comes from another machine, or from another program where the watcher can see
-processes, but not if it copies everything the watcher can check. Only ROS 2 security (SROS 2) prevents forged names.
+processes, but not if it copies everything the watcher can check. Only ROS 2 security (SROS 2) proves who a program is;
+when it is on, the watcher [checks the key](#with-ros-2-security-sros-2) behind each name.
 
 Needs ROS 2 with Python (`rclpy`, `nav_msgs`, `std_msgs`) and PyYAML, all part of a ROS 2 install. Run and
-tested on Jazzy with Fast DDS. Run these from this directory, in a sourced ROS 2 shell on the robot's network:
+tested on Jazzy with Fast DDS, and in small tests with Cyclone DDS. Run these from this directory, in a sourced ROS 2 shell on the robot's network:
 
 ```bash
 # 1. Propose a list from what is publishing now. It approves nothing.
@@ -23,6 +24,7 @@ python3 -m lox_command_watch check --dir /var/log/lox
 To choose otherwise, set `FASTDDS_BUILTIN_TRANSPORTS` yourself, for example to `DEFAULT` for Fast DDS's own choice.
 `check` only reads a file and does not use the network.
 
+`check` and `who` also say whether node names are unauthenticated (ROS 2 security off) or keys are proven.
 `check` exits 0 watching, 1 starting or degraded, 2 blind, stopped, hung or never started. A killed
 watcher cannot report its own death, so run `check` from something else.
 
@@ -71,7 +73,8 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 ## Demo and measurements
 
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
-container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes); results are in [RESULTS.md](RESULTS.md).
+container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, or `keys` for ROS 2 security); results are in [RESULTS.md](RESULTS.md).
+`demo/secure.sh` shows a robot with ROS 2 security and a real keystore, about a minute.
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
 
@@ -88,6 +91,7 @@ topics:
         address: [local]     # local (the watcher's own machine), IPv4 addresses or networks such as 172.18.0.0/16
         program: /opt/ros/jazzy/lib/nav2_collision_monitor/collision_monitor
         uid: 1000            # program and uid can only be checked on the watcher's own machine
+      identity: /nav         # optional, only with ROS 2 security: the enclave whose key it must hold
 motion:                      # optional; without it motion is "unknown"
   topic: /odom               # nav_msgs/Odometry
 settings:                    # optional; defaults are in lox_command_watch/policy.py
@@ -99,10 +103,38 @@ Run `learn` and `watch` in the same place and with the same rights, because `loc
 there. To see programs from a container, start it with `--network host --pid host`, and as root with `--cap-add SYS_PTRACE` if
 the robot runs as other users. For a container on a bridge network, `learn` proposes the whole network, because addresses
 there can change; a fixed address is stricter. What stays the same over restarts: [DESIGN.md](DESIGN.md#where-a-publisher-runs).
-Lists without `origin` work as before.
+Lists without `origin` or `identity` work as before.
 
 List each topic in the chain (for example `/cmd_vel_nav`, `/cmd_vel_smoothed`, `/cmd_vel`). A command sent
 into an earlier one comes out of the approved node and looks legitimate.
+
+## With ROS 2 security (SROS 2)
+
+When the robot runs with [ROS 2 security](https://docs.ros.org/en/jazzy/Concepts/Intermediate/About-Security.html), the watcher needs an
+enclave of its own. Where you keep the keystore, with `ROS_DOMAIN_ID` set as on the robot because permissions are per domain:
+
+```bash
+ros2 security create_enclave KEYSTORE /lox
+ros2 security create_permission KEYSTORE /lox demo/secure/lox_enclave.xml   # first change /odom in it to your topic
+```
+
+Copy only `KEYSTORE/enclaves/lox` to the watcher (`cp -rL`, some of its files are links), into the same `enclaves/lox` folder of a keystore folder
+there. Then run `learn`, `watch` and `who` as above with:
+
+```bash
+export ROS_SECURITY_ENABLE=true ROS_SECURITY_STRATEGY=Enforce ROS_SECURITY_KEYSTORE=/etc/lox/keys ROS_SECURITY_ENCLAVE_OVERRIDE=/lox
+```
+
+- `learn` proposes `identity`, the enclave whose key each publisher proved it holds. If the watcher cannot tell which enclave a key belongs
+  to, it proposes the key's ID, such as `key:ae597208aab1`; you can replace it with the enclave's path.
+- `watch` reports an approved node name with any other key as `unapproved_identity`. It does not start if the list has
+  identities and security is off.
+- Give each program that commands the robot its own enclave: programs that share one cannot be told apart by key.
+- The permissions let the watcher publish only its own topics. It needs none for command topics.
+- A program without a valid key is kept out by DDS itself, so the watcher does not see it and reports nothing.
+
+With security off nothing changes, and `check`, `who`, `learn` and `status.json` say that names are unauthenticated. Details and
+what remains uncaught: [DESIGN.md](DESIGN.md#proven-identity-ros-2-security).
 
 ## Output
 
@@ -124,6 +156,9 @@ all three share a `finding_id`. "Motion followed" is about timing. It does not s
   the same container bridge, more than `restart_window_s` after it was last seen, or without showing its address. From another machine, or as another program or user, it is `high`.
 - `unapproved_origin`: the list says where the node may run, but the watcher could not see it. When it saw a wrong value, it
   is `high`.
+
+`unapproved_identity` is always `high`. With ROS 2 security on, `publisher.identity` has `enclave_or_key` (`null` if it showed none) and
+`proven`. `status.json` has `names` (`unauthenticated`, `not proven` or `authenticated`) and `names_note`, which says why.
 
 `publisher.origin` has the `addresses`, `program` and `uid` that were seen (`null` if not seen).
 

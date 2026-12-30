@@ -3,6 +3,7 @@ import json
 import pytest
 from lox_command_watch.discovery import Origin
 from lox_command_watch.engine import Endpoint
+from lox_command_watch.identity import PROVEN, Security
 from lox_command_watch.who import Gather, classify, render
 
 TWIST = "geometry_msgs/msg/Twist"
@@ -95,3 +96,16 @@ def test_shows_where_each_publisher_comes_from():
     assert "  - /nav, from this machine (program /opt/nav, user 1000)" in text
     assert "which node it is, from 10.0.0.9" in text and "  - /quiet\n" in text
     assert r["topics"][0]["publishers"][0]["origins"] == [{"addresses": ["local"], "program": "/opt/nav", "uid": 1000}]
+
+
+def test_says_whether_names_are_proven():
+    g = Gather(0.0)
+    look(g, 1.0, {"a": "/nav"})
+    r = g.report(5.0, domain="0", time_unix=1.0)
+    assert r["names"] == "unauthenticated" and "- Node names are unauthenticated: ROS 2 security is off" in render(r)
+    security = Security({}).know(["/nav"])
+    security.state = PROVEN
+    g = Gather(0.0, security=security)
+    look(g, 1.0, {"ae597208aab1" + "0" * 20: "/nav", "010f" + "0" * 28: "/x"})
+    text = render(g.report(5.0, domain="0", time_unix=1.0))
+    assert "  - /nav, key: /nav" in text and "  - /x, key: none" in text

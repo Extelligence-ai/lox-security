@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import yaml
 
+from .identity import valid
+
 DEFAULTS = {
     "poll_s": 0.1,  # how often the ROS graph is read
     "clear_after_s": 5.0,  # gone this long before a finding closes
@@ -37,6 +39,7 @@ class Policy:
     motion_topic: str | None
     settings: dict
     origins: dict  # topic -> {full node name: Allowed}, only for names whose origin the owner approved
+    identities: dict  # topic -> {full node name: enclave path or key ID}, the same for keys
 
 
 @dataclass(frozen=True)
@@ -110,18 +113,25 @@ def parse_policy(raw) -> Policy:
             f"{key} is empty" + (": review the list, then put your name there" if key == "approved_by" else ""),
         )
     _need(isinstance(raw.get("topics"), dict) and raw["topics"], "topics: list at least one command topic")
-    topics, origins = {}, {}
+    topics, origins, identities = {}, {}, {}
     for topic, entries in raw["topics"].items():
         approved = topics[_full_name(topic, "topics")] = {}
         _need(isinstance(entries, list), f"{topic}: must be a list (use [] for nobody)")
         for entry in entries:
-            _keys(entry, ("node", "count", "origin"), topic)
+            _keys(entry, ("node", "count", "origin", "identity"), topic)
             node, count = _full_name(entry.get("node"), topic), entry.get("count", 1)
             _need(type(count) is int and count > 0, f"{topic} {node}: count must be a whole number above 0")
             _need(node not in approved, f"{topic}: {node} is listed twice")
             approved[node] = count
             if entry.get("origin") is not None:
                 origins.setdefault(topic, {})[node] = _origin(entry["origin"], f"{topic} {node} origin")
+            identity = entry.get("identity")
+            if identity is not None:
+                _need(
+                    isinstance(identity, str) and valid(identity),
+                    f"{topic} {node}: identity must be the path of an enclave, like /nav, or a key ID from `learn`",
+                )
+                identities.setdefault(topic, {})[node] = identity
     motion = None
     if raw.get("motion") is not None:
         _keys(raw["motion"], ("topic",), "motion")
@@ -130,7 +140,9 @@ def parse_policy(raw) -> Policy:
     _keys(settings, DEFAULTS, "settings")
     for key, value in settings.items():
         _need(type(value) in (int, float) and math.isfinite(value) and value > 0, f"settings: {key} must be above 0")
-    return Policy(raw["robot"].strip(), raw["approved_by"].strip(), topics, motion, {**DEFAULTS, **settings}, origins)
+    return Policy(
+        raw["robot"].strip(), raw["approved_by"].strip(), topics, motion, {**DEFAULTS, **settings}, origins, identities
+    )
 
 
 def load_policy(path) -> Policy:
@@ -169,14 +181,26 @@ def _propose_origin(found):
     return lines
 
 
-def propose(robot, seen, motion_topic, origins=None) -> str:
+def _propose_identity(names):
+    if len(names) != 1 or None in names:
+        return ["      # used by programs with different keys, or without one: no identity proposed; find out why"]
+    return [f"      identity: {json.dumps(names[0])}"]
+
+
+def propose(robot, seen, motion_topic, origins=None, identities=None) -> str:
     """YAML for the owner to review. ``seen`` is topic -> {full node name: most seen at once}; ``origins`` is
-    topic -> {full node name: [discovery.Origin]}."""
+    topic -> {full node name: [discovery.Origin]}; ``identities`` is topic -> {full node name: [enclave or key ID]}, only
+    with ROS 2 security on."""
     lines = [
         "# PROPOSED by `learn`. This is what was publishing while it listened, not what should be.",
         "# If an intruder was present, it is in this list. Delete anything you do not recognise,",
         "# then put your name in approved_by. The watcher will not start until you do.",
-        "# Node names can be forged: this list detects the unexpected, it does not prove identity.",
+        "# Node names can be forged: "
+        + (
+            "this list detects the unexpected, it does not prove identity."
+            if identities is None
+            else "the key in `identity` is what is proven."
+        ),
         f"robot: {json.dumps(robot)}",
         'approved_by: ""',
         "topics:",
@@ -189,6 +213,8 @@ def propose(robot, seen, motion_topic, origins=None) -> str:
             lines += [f"    - node: {node}", f"      count: {count}{note}"]
             if origins is not None:
                 lines += _propose_origin(origins.get(topic, {}).get(node, []))
+            if identities is not None:
+                lines += _propose_identity(identities.get(topic, {}).get(node, []))
         if len(nodes) > len(good):
             lines.append(f"  # {len(nodes) - len(good)} publisher(s) on {topic} had no valid node name; left out")
     if motion_topic:

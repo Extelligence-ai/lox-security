@@ -37,6 +37,14 @@ def test_check(tmp_path):
     assert check(tmp_path, 5, 1000.0)[0] == 2
 
 
+def test_check_says_whether_names_are_proven(tmp_path):
+    out = Output(tmp_path, publish=lambda s: None, now=lambda: 1000.0)
+    out.write_status(
+        {"kind": "status", "state": "watching", "reasons": [], "names_note": "node names are unauthenticated"}
+    )
+    assert check(tmp_path, 5, 1000.0) == (0, "WATCHING\nNote: node names are unauthenticated")
+
+
 def test_check_and_bad_policy_need_no_ros(tmp_path):
     def run(*args):
         return subprocess.run([sys.executable, "-m", "lox_command_watch", *args], capture_output=True, text=True)

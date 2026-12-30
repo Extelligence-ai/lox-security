@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .identity import OFF, Security
+
 SCHEMA = "lox.command_watch.who.v1"
 QUIET_S = 2.0  # the picture has settled when nothing has changed for this long
 
@@ -52,7 +54,8 @@ def classify(topic, types):
 class Gather:
     """Collects looks at the graph until it stops changing."""
 
-    def __init__(self, now, origin=lambda gid: None):
+    def __init__(self, now, origin=lambda gid: None, security=None):
+        self.security = security or Security({})
         self.origin = origin  # endpoint ID -> discovery.Origin or None
         self.changed, self.last = now, None
         self.names, self.topics, self.ever, self.nodes = {}, {}, {}, set()
@@ -94,6 +97,9 @@ class Gather:
                             "node": n,
                             "endpoints": sorted(g),
                             "origins": [o.record() if (o := self.origin(x)) else None for x in sorted(g)],
+                            "keys": sorted({self.security.name(x) or "none" for x in g})
+                            if self.security.state != OFF
+                            else [],
                             "from": sorted({o.words() for x in g if (o := self.origin(x))}),
                         }
                         for n, g in sorted(by_name.items(), key=lambda x: (x[0] is None, x[0] or ""))
@@ -111,6 +117,8 @@ class Gather:
             "settled": settled,
             "saw": saw,
             "other_nodes": len(self.nodes),
+            "names": self.security.state,
+            "names_note": self.security.words(),
             "topics": found,
             "limits": LIMITS,
         }
@@ -141,7 +149,9 @@ def render(r):
         lines += [f"{t['topic']}  ({', '.join(t['types'])})", f"  {t['why']}"]
         for p in t["publishers"]:
             n = len(p["endpoints"])
+            keys = f", key: {' and '.join(p['keys'])}" if p.get("keys") else ""
             came = f", from {' and from '.join(p['from'])}" if p.get("from") else ""
+            came = keys + came
             if p["node"]:
                 lines.append(f"  - {p['node']}" + (f" ({n} publishers use this name)" if n > 1 else "") + came)
             else:
@@ -157,6 +167,7 @@ def render(r):
             "INCOMPLETE: the picture was still changing when time ran out. Run again with a larger --seconds.",
             "",
         ]
-    lines += ["Keep in mind:", *(f"- {x}" for x in r["limits"])]
+    note = r["names_note"]
+    lines += ["Keep in mind:", f"- {note[0].upper()}{note[1:]}.", *(f"- {x}" for x in r["limits"])]
     # Names come from the network: keep control characters off the terminal.
     return "\n".join("".join(c if c.isprintable() else "?" for c in line) for line in lines)

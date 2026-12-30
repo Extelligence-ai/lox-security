@@ -8,7 +8,7 @@ import pytest
 
 rclpy = pytest.importorskip("rclpy")
 from lox_command_watch import node  # noqa: E402
-from lox_command_watch.policy import parse_policy  # noqa: E402
+from lox_command_watch.policy import PolicyError, parse_policy  # noqa: E402
 
 TRANSPORTS = "FASTDDS_BUILTIN_TRANSPORTS"
 POLICY = parse_policy({"robot": "r1", "approved_by": "Sam", "topics": {"/cmd_vel": [{"node": "/ok"}]}})
@@ -42,3 +42,11 @@ def test_every_command_uses_udp_unless_the_owner_chose(command, owner, used, mon
     with pytest.raises(Joining):
         COMMANDS[command](str(tmp_path / "out"))
     assert at_start == [used]
+
+
+def test_a_list_with_identities_is_refused_when_security_is_off(monkeypatch, tmp_path):
+    monkeypatch.delenv("ROS_SECURITY_ENABLE", raising=False)
+    entry = {"node": "/ok", "identity": "/nav"}
+    policy = parse_policy({"robot": "r1", "approved_by": "Sam", "topics": {"/cmd_vel": [entry]}})
+    with pytest.raises(PolicyError, match="security is off"):
+        node.watch(policy, tmp_path)
