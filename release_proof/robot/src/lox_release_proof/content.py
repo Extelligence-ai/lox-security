@@ -161,21 +161,20 @@ class Docker:
         """Two engine calls, however many containers there are."""
         found = json.loads(self._run("container", "inspect", *names))
         images = self._images(sorted({info["Image"] for info in found}))
-        described = []
-        for info in found:
-            image = images.get(info["Image"], {})
-            config = image.get("Config") or {}
-            described.append(
-                {
-                    "name": info["Name"].lstrip("/"),
-                    "image": info["Config"]["Image"],
-                    "digests": [ref.split("@")[1] for ref in image.get("RepoDigests") or []],
-                    "command": [info["Path"], *info["Args"]],
-                    "image_command": [*(config.get("Entrypoint") or []), *(config.get("Cmd") or [])],
-                    "labels": info["Config"].get("Labels") or {},
-                }
-            )
-        return described
+        return [describe(info, images.get(info["Image"], {})) for info in found]
+
+
+def describe(info: dict, image: dict) -> dict:
+    """What identifies a container, from the engine's records of it and of its image. Command Watch uses this too."""
+    config = image.get("Config") or {}
+    return {
+        "name": info["Name"].lstrip("/"),
+        "image": info["Config"]["Image"],
+        "digests": [ref.split("@")[1] for ref in image.get("RepoDigests") or []],
+        "command": [info["Path"], *info["Args"]],
+        "image_command": [*(config.get("Entrypoint") or []), *(config.get("Cmd") or [])],
+        "labels": info["Config"].get("Labels") or {},
+    }
 
 
 def _wanted_command(entry: dict, container: dict) -> list:

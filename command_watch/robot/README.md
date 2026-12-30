@@ -73,7 +73,8 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 ## Demo and measurements
 
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
-container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, or `keys` for ROS 2 security); results are in [RESULTS.md](RESULTS.md).
+container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, `keys` for ROS 2 security, or `started` for containers and how a program was started); results are in [RESULTS.md](RESULTS.md).
+`demo/machine.sh OUTPUT_DIR` does the same with programs started by systemd.
 `demo/secure.sh` shows a robot with ROS 2 security and a real keystore, about a minute.
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
@@ -90,7 +91,12 @@ topics:
       origin:                # optional: where it may come from; `learn` proposes it
         address: [local]     # local (the watcher's own machine), IPv4 addresses or networks such as 172.18.0.0/16
         program: /opt/ros/jazzy/lib/nav2_collision_monitor/collision_monitor
-        uid: 1000            # program and uid can only be checked on the watcher's own machine
+        uid: 1000            # from here on: only for programs on the watcher's own machine
+        compose: nav/monitor # compose project/service; or `container:` with a name you gave it
+        image: sha256:...    # the image's digest
+        unit: nav.service    # systemd unit
+        parent: "/usr/bin/python3.12 /opt/ros/jazzy/bin/ros2 launch nav2_bringup *"  # what started it; * is any text
+        command: "/opt/ros/jazzy/lib/nav2_collision_monitor/collision_monitor --ros-args *"
       identity: /nav         # optional, only with ROS 2 security: the enclave whose key it must hold
 motion:                      # optional; without it motion is "unknown"
   topic: /odom               # nav_msgs/Odometry
@@ -102,11 +108,32 @@ settings:                    # optional; defaults are in lox_command_watch/polic
 Run `learn` and `watch` in the same place and with the same rights, because `local`, `program` and `uid` are as seen from
 there. To see programs from a container, start it with `--network host --pid host`, and as root with `--cap-add SYS_PTRACE` if
 the robot runs as other users. For a container on a bridge network, `learn` proposes the whole network, because addresses
-there can change; a fixed address is stricter. What stays the same over restarts: [DESIGN.md](DESIGN.md#where-a-publisher-runs).
+there can change; a fixed address is stricter. If the watcher can see containers, it also proposes the compose service and image, which no
+other container has by accident. What stays the same over restarts: [DESIGN.md](DESIGN.md#where-a-publisher-runs).
 Lists without `origin` or `identity` work as before.
 
 List each topic in the chain (for example `/cmd_vel_nav`, `/cmd_vel_smoothed`, `/cmd_vel`). A command sent
 into an earlier one comes out of the approved node and looks legitimate.
+
+## What the watcher may see
+
+Each line lets it check more. It says in `status.json`, under `sight`, what it can see, and `learn` says what it left out.
+
+| Run it | What it can check |
+|---|---|
+| On the robot's network only | names, addresses |
+| Also with `--network host` (or natively) | user of a program on the same machine |
+| Also with `--pid host --cap-add SYS_PTRACE`, as root (or natively as root) | program, command line, parent process, systemd unit, container ID |
+| Also with Docker's socket, `-v /var/run/docker.sock:/var/run/docker.sock` | compose service, container name, image. Alone, without the line above, only for containers with an address of their own |
+
+**The Docker socket gives control of the whole machine** to whoever has it, also when mounted read-only. Lox only asks questions. To make Docker
+enforce that, put a filtering proxy in between and set `DOCKER_HOST=tcp://PROXY:PORT` for the watcher; it needs only `GET` for `/containers` and `/images`
+(tried with `tecnativa/docker-socket-proxy`, `CONTAINERS=1 IMAGES=1`). Even then it can read the containers' environment variables, which may hold secrets.
+
+Looking up containers uses a part of Release Proof. `pip install lox-security` has both; from a copy of this repository set
+`PYTHONPATH=.:../../release_proof/robot/src`. Podman and Kubernetes have not been tried.
+
+**Start robot programs from systemd or compose,** not by hand: then a copy that somebody starts by hand looks different.
 
 ## With ROS 2 security (SROS 2)
 
@@ -153,14 +180,15 @@ all three share a `finding_id`. "Motion followed" is about timing. It does not s
   be a stranger that left within about a second, or an approved node's replacement that died right after a crash. It gets
   no `motion` event because it has already left. If an approved publisher was away, it is only a `note`.
 - `replaced_publisher`: an approved name came back in an unusual way that a restart can also cause: with another address on
-  the same container bridge, more than `restart_window_s` after it was last seen, or without showing its address. From another machine, or as another program or user, it is `high`.
+  the same container bridge, from another image, unit or parent process, with other arguments, more than `restart_window_s` after it was last seen, or without showing its address. From another machine or compose service, or as another program or user, it is `high`.
 - `unapproved_origin`: the list says where the node may run, but the watcher could not see it. When it saw a wrong value, it
   is `high`.
 
 `unapproved_identity` is always `high`. With ROS 2 security on, `publisher.identity` has `enclave_or_key` (`null` if it showed none) and
 `proven`. `status.json` has `names` (`unauthenticated`, `not proven` or `authenticated`) and `names_note`, which says why.
 
-`publisher.origin` has the `addresses`, `program` and `uid` that were seen (`null` if not seen).
+`publisher.origin` has the `addresses`, `program`, `uid`, `container` (`id`, `name`, `compose`, `images`), `unit` and `started_by` that were seen (`null`
+if not seen). `local` has the full command lines. It is only in `events.jsonl`, because command lines can hold passwords.
 
 A `replaced_publisher` finding has a `replacement` part with the evidence: `addresses`, `usual_addresses` (`local` is
 this machine), `previous_endpoint`, `seconds_away`, and in `previous` how the earlier one left: `said_goodbye`, `went_silent`,

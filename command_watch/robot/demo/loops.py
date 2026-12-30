@@ -1,4 +1,4 @@
-"""Repeats for the measurements: loops.py attacks N | clean N | crash N."""
+"""Repeats for the measurements: loops.py attacks N | clean N [SECONDS_BEFORE_THE_FIRST] | crash N [SECONDS]."""
 
 import json
 import pathlib
@@ -20,7 +20,7 @@ else:
     for i in range(count + 1):
         p = subprocess.Popen([sys.executable, here / "controller.py"], stdout=subprocess.PIPE, text=True)
         assert p.stdout.readline() == "up\n"  # its publisher exists, so this is a real restart
-        time.sleep(1.5 + rng.random() / 2)
+        time.sleep(1.5 + rng.random() / 2 + (float(sys.argv[3]) if i == 0 and sys.argv[3:] else 0))
         if i < count:
             p.send_signal(signal.SIGTERM if kind == "clean" else signal.SIGKILL)
             p.wait()

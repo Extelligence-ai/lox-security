@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import yaml
 
 from .identity import valid
+from .process import LOGIN, NO_COMPOSE, NO_CONTAINER, NO_UNIT, RUNTIME
 
 DEFAULTS = {
     "poll_s": 0.1,  # how often the ROS graph is read
@@ -49,6 +50,16 @@ class Allowed:
     addresses: tuple | None = None  # "local" and networks
     program: str | None = None
     uid: int | None = None
+    container: str | None = None  # its name
+    compose: str | None = None  # project/service
+    image: str | None = None  # sha256:...
+    unit: str | None = None
+    parent: str | None = None  # * stands for any text in these two
+    command: str | None = None
+
+    @property
+    def needs_docker(self):
+        return any((self.container, self.compose, self.image))
 
     def refuse(self, origin):
         """(what is wrong, why that is uncertain), or None if this origin is approved."""
@@ -56,13 +67,27 @@ class Allowed:
             return "without showing which address it comes from", "its announcements may have been lost"
         if self.addresses is not None and not any(self._covers(w) for w in origin.where):
             return f"from {origin.words()}, which is not where it was approved", ""
-        for name, wanted, got in (("program", self.program, origin.program), ("user", self.uid, origin.uid)):
+        for name, wanted, got in (
+            ("program", self.program, origin.program),
+            ("user", self.uid, origin.uid),
+            ("compose service", self.compose, origin.compose),
+            ("container", self.container, origin.container),
+            ("image", self.image, origin.images),
+            ("systemd unit", self.unit, origin.unit),
+            ("parent process", self.parent, origin.parent),
+            ("command line", self.command, origin.command),
+        ):
             if wanted is not None and got is None:
                 return (
                     f"from {origin.words()}, whose {name} cannot be seen",
                     f"the watcher could not look up the {name}",
                 )
-            if wanted is not None and got != wanted:
+            if wanted is None:
+                continue
+            if name in ("parent process", "command line"):  # these can hold secrets
+                if not _like(wanted, got):
+                    return f"from {origin.words()}, whose {name} is not the approved one", ""
+            elif got != wanted and not (name == "image" and wanted in got):
                 return f"from {origin.words()}, but {name} {wanted} was approved", ""
         return None
 
@@ -70,6 +95,10 @@ class Allowed:
         if where == "local":
             return "local" in self.addresses
         return any(a != "local" and ipaddress.ip_address(where) in a for a in self.addresses)
+
+
+def _like(pattern, text):
+    return re.fullmatch(".*".join(map(re.escape, pattern.split("*"))), text, re.S) is not None
 
 
 def _need(ok, message):
@@ -89,8 +118,9 @@ def _full_name(value, where):
 
 
 def _origin(raw, where):
-    _keys(raw, ("address", "program", "uid"), where)
-    _need(raw, f"{where}: say at least one of address, program and uid")
+    texts = ("program", "container", "compose", "image", "unit", "parent", "command")
+    _keys(raw, ("address", "uid", *texts), where)
+    _need(raw, f"{where}: say at least one of address, uid, {', '.join(texts)}")
     addresses = raw.get("address")
     if addresses is not None:
         listed = addresses if isinstance(addresses, list) else [addresses]
@@ -99,10 +129,14 @@ def _origin(raw, where):
             addresses = tuple(a if a == "local" else ipaddress.IPv4Network(a) for a in listed)
         except ValueError as exc:
             raise PolicyError(f"{where}: address must be local, an IPv4 address or a network: {exc}") from exc
-    program, uid = raw.get("program"), raw.get("uid")
-    _need(program is None or (isinstance(program, str) and program.strip()), f"{where}: program must be text")
+    uid, said = raw.get("uid"), {t: raw.get(t) for t in texts}
+    for name, value in said.items():
+        _need(value is None or (isinstance(value, str) and value.strip()), f"{where}: {name} must be text")
     _need(uid is None or (type(uid) is int and uid >= 0), f"{where}: uid must be a user number")
-    return Allowed(addresses, program, uid)
+    if said["image"]:  # also as a release writes it, name@sha256:...
+        said["image"] = said["image"].split("@")[-1]
+        _need(re.fullmatch(r"sha256:[0-9a-f]{64}", said["image"]), f"{where}: image must be a digest, sha256:...")
+    return Allowed(addresses, uid=uid, **said)
 
 
 def parse_policy(raw) -> Policy:
@@ -160,24 +194,48 @@ def _propose_origin(found):
     found = [o for o in found if o.where]
     if not found:
         return ["      # its address was not seen: no origin to check"]
-    addresses, notes = set(), []
+    addresses, notes, extra = set(), [], _propose_start(found)
     for o in found:
         for where in o.where:
             if where == "local" or not o.network:
                 addresses.add(where)
             else:
                 addresses.add(o.network)
-                notes = [
-                    f"      # a container at {where}. Its address can change, so its whole network is proposed; give it"
-                ]
-                notes += ["      # a fixed address and put that here, or any container on that network can pass for it"]
+                notes = [f"      # a container at {where}. Its address can change, so its whole network is proposed"]
+                if not any(x.startswith(("compose:", "container:")) for x in extra):
+                    notes[0] += "; give it"
+                    notes += [
+                        "      # a fixed address and put that here, or any container on that network can pass for it"
+                    ]
     lines = [*notes, "      origin:", f"        address: {json.dumps(sorted(addresses))}"]
-    if addresses == {"local"}:  # "local" is this machine
-        programs, uids = {o.program for o in found}, {o.uid for o in found}
-        if len(programs) == 1 and None not in programs:
-            lines.append(f"        program: {json.dumps(programs.pop())}")
-        if len(uids) == 1 and None not in uids:
-            lines.append(f"        uid: {uids.pop()}")
+    return lines + [f"        {x}" for x in extra]
+
+
+def _propose_start(found):
+    """What is the same for all of them, of how the program was started."""
+
+    def one(name):
+        values = {getattr(o, name) for o in found}
+        return None if len(values) > 1 else values.pop()
+
+    lines = [f"program: {json.dumps(p)}"] if (p := one("program")) else []
+    lines += [f"uid: {u}"] if (u := one("uid")) is not None else []
+    container, compose, images = one("container"), one("compose"), one("images")
+    if compose not in (None, NO_COMPOSE, NO_CONTAINER):
+        lines.append(f"compose: {json.dumps(compose)}")
+    elif container not in (None, NO_CONTAINER):
+        lines.append(f"container: {json.dumps(container)}  # its name; Docker makes up a new one if you give none")
+    if images and container != NO_CONTAINER:
+        lines.append(f"image: {json.dumps(images[0])}")
+    if (unit := one("unit")) not in (None, NO_UNIT, LOGIN):
+        lines.append(f"unit: {json.dumps(unit)}")
+    parent = one("parent")
+    if unit == LOGIN or parent == RUNTIME:
+        lines.append("# started by hand: a copy that somebody else starts by hand looks the same")
+    if parent:
+        lines.append(f"parent: {json.dumps(parent)}")
+    if text := one("command"):
+        lines.append(f"command: {json.dumps(text)}  # * stands for any text")
     return lines
 
 

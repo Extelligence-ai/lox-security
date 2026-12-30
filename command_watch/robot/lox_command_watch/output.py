@@ -9,6 +9,11 @@ import pathlib
 SCHEMA = "lox.command_watch.v1"
 
 
+def for_others(event):
+    """Without what stays on this machine: command lines, which can hold secrets."""
+    return {k: v for k, v in event.items() if k != "local"}
+
+
 class Output:
     def __init__(self, directory, publish, now):
         self.dir, self.publish, self.now = pathlib.Path(directory), publish, now
@@ -20,7 +25,7 @@ class Output:
         """Append one event and publish it. A disk error is kept for the status, never swallowed."""
         text = json.dumps({"schema": SCHEMA, **event})
         self._disk(lambda: self._append(text))
-        self.publish(text)
+        self.publish(json.dumps({"schema": SCHEMA, **for_others(event)}))
 
     def write_status(self, status):
         text = json.dumps({"schema": SCHEMA, "time_unix": self.now(), **status})

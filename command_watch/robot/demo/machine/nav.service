@@ -1,0 +1,12 @@
+[Unit]
+Description=Stand-in for the robot's navigation: the approved publisher of /cmd_vel
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=/lox
+ExecStart=/usr/local/bin/ros-env python3 demo/controller.py
+Restart=always
+RestartSec=0.5
+
+[Install]
+WantedBy=multi-user.target

@@ -199,7 +199,47 @@ The same program, user and machine with another key is the case that nothing els
 `key:ae597208aab1` on both, as calculated from the specification. The watcher saw the publishers of `/cmd_vel` with no permission on that topic, and
 DDS refused its key when it tried to publish there. 162 unit tests pass.
 
+## Which container, and who started it (29 December 2026)
+
+`demo/takeover.sh OUTPUT_DIR started` (robot parts are compose services; the watcher has `--pid host`, `SYS_PTRACE` and the Docker socket) and
+`demo/machine.sh OUTPUT_DIR` (robot parts are systemd units, no containers), twice each at a load average of 35 to 200. The list is `learn`'s proposal.
+Shortened output of the second run of each:
+
+```
+takeover from a new container of another compose service, often with the freed address: 8 tried, 8 caught: {'unapproved_origin, high': 8}
+takeover from the same, with only the name approved: 4 tried, 4 caught: {'replaced_publisher, high': 4}
+takeover from the same, where the watcher sees processes but not Docker: 4 tried, 4 caught: {'unapproved_origin, high': 4}
+takeover from a new container with the real image and program, started by hand: 4 tried, 4 caught: {'unapproved_origin, high': 4}
+takeover from the same, with compose's labels copied: 4 tried, 0 caught: none
+takeover from the real container: a second copy of the program, started by hand beside the first: 4 tried, 4 caught: {'unapproved_origin, high': 3, 'unidentified_publisher, low': 1}
+takeover from a login shell: the real program, while its systemd unit is stopped: 4 tried, 4 caught: {'unapproved_origin, high': 4}
+takeover from a login shell: the real program, beside the systemd unit: 4 tried, 4 caught: {'unapproved_origin, high': 4}
+```
+
+| Both runs | Result |
+|---|---|
+| New container of another service, often with the freed address (0 of 14 and 0 of 6 before) | 16 of 16 high; median 0.16 s, slowest 0.33 s |
+| The same with only the name approved, and without Docker's socket | 8 of 8 and 8 of 8, high |
+| Real image and program in a container started by hand | 4 of 4 high in the second run. In the first the script killed each one, so its finding was still open when the next came, and all four were in one |
+| The same with compose's labels copied | **0 of 8**. Somebody who can start containers can do this |
+| Second copy of the program in the real container | 8 of 8: 7 high, 1 low because it had left before it was named |
+| Real program from a login shell, unit stopped or running (0 of 14 before) | 16 of 16 high |
+
+| Ordinary restarts | Findings |
+|---|---|
+| 100 clean and crash restarts of the program inside its container (20 more came before the watcher was up and are not counted) | 2 low, see below |
+| 10 restarts and 10 kills of a systemd unit (second run; the first could not be read) | 0 |
+| 26 container restarts, kills and recreations | 0 |
+
+**One false finding of low confidence in each of the first two runs**: the first copy was killed within two seconds of the watcher's start, before its
+address was heard, as described above. The script now waits longer. At the high load the slowest detections took 5 to 14 s, because the program itself
+took that long to start: times are counted from the command that starts it.
+
+Tried by hand: a node under `ros2 launch` was killed and respawned three times without a finding, and `learn` proposed the launch command as `parent`. A filtering proxy in front of the Docker socket gave the same answers and refused to create a container. 185 unit tests pass.
+
 ## Not run
+
+Podman, Kubernetes; Docker on a robot computer instead of Docker Desktop.
 
 An attack on the DDS vendors' own check of keys; a robot whose nodes share one enclave; security with Nav2.
 

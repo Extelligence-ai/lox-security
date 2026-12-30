@@ -95,7 +95,8 @@ def test_shows_where_each_publisher_comes_from():
     text = render(r)
     assert "  - /nav, from this machine (program /opt/nav, user 1000)" in text
     assert "which node it is, from 10.0.0.9" in text and "  - /quiet\n" in text
-    assert r["topics"][0]["publishers"][0]["origins"] == [{"addresses": ["local"], "program": "/opt/nav", "uid": 1000}]
+    (o,) = r["topics"][0]["publishers"][0]["origins"]
+    assert (o["addresses"], o["program"], o["uid"], o["container"]) == (["local"], "/opt/nav", 1000, None)
 
 
 def test_says_whether_names_are_proven():

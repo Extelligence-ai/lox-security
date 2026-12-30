@@ -24,7 +24,7 @@ jobs:
         with: {persist-credentials: false}
       - name: Tests, in the ROS 2 image
         run: >-
-          docker run --rm -v "$PWD/command_watch/robot":/lox:ro -w /lox -e PYTHONDONTWRITEBYTECODE=1
+          docker run --rm -v "$PWD":/lox:ro -w /lox/command_watch/robot -e PYTHONDONTWRITEBYTECODE=1
           ros:jazzy-ros-core python3 -m pytest -p no:cacheprovider -q tests
       - run: command_watch/robot/demo/run.sh
       - run: command_watch/robot/demo/alerts.sh

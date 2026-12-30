@@ -31,6 +31,14 @@ for kind, where in (
     ("stolen", "another machine with a copy of the real node's key"),
     ("holder", "the same machine, the real program and user with another valid key"),
     ("copied", "the same machine, the real program and user with a copy of the real node's key"),
+    ("service", "a new container of another compose service, often with the freed address"),
+    ("unlisted", "the same, with only the name approved"),
+    ("nosocket", "the same, where the watcher sees processes but not Docker"),
+    ("hand", "a new container with the real image and program, started by hand"),
+    ("labels", "the same, with compose's labels copied"),
+    ("copy", "the real container: a second copy of the program, started by hand beside the first"),
+    ("login", "a login shell: the real program, while its systemd unit is stopped"),
+    ("beside", "a login shell: the real program, beside the systemd unit"),
     ("bridge", "another container on the same bridge"),
     ("fixed", "another container on the same bridge, only the real one's address approved"),
     ("freed", "a new container on the same bridge that may get the freed address"),
@@ -65,7 +73,9 @@ for kind, where in (
         after = sorted(f["time_unix"] - a["appeared"] for a, f in caught)
         print(f"  seconds after it appeared: median {statistics.median(after):.2f}, max {after[-1]:.2f}")
         print("  example:", caught[0][1]["message"])
-for kind in ("clean", "crash", "containers"):
+    for f in other:
+        print("  other:", f["message"])
+for kind in ("clean", "crash", "containers", "units"):
     if not (root / f"{kind}.actions.jsonl").exists():
         continue
     actions = read(root / f"{kind}.actions.jsonl")

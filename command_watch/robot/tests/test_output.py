@@ -52,3 +52,9 @@ def test_check_and_bad_policy_need_no_ros(tmp_path):
     assert run("check", "--dir", str(tmp_path)).returncode == 2
     r = run("watch", "--policy", str(tmp_path / "none.yaml"), "--dir", str(tmp_path))
     assert r.returncode == 2 and "none.yaml" in r.stderr
+
+
+def test_command_lines_are_written_here_but_not_sent(tmp_path):
+    sent = []
+    Output(tmp_path, sent.append, lambda: 1.0).emit({"kind": "finding", "local": {"command": "x --token s3cret"}})
+    assert "s3cret" in (tmp_path / "events.jsonl").read_text() and "s3cret" not in sent[0] and "local" not in sent[0]

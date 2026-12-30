@@ -11,17 +11,20 @@
 **Command Watch** (details: [DESIGN.md](command_watch/robot/DESIGN.md), measurements: [RESULTS.md](command_watch/robot/RESULTS.md))
 
 - **A forged name is not caught on the same machine soon after the real program stopped**, unless the watcher can see
-  processes and it is another program file or another user. It looks like a restart. ROS 2
+  processes and containers and something about it differs: program, user, container, or what started it. It looks like a restart. ROS 2
   programs name themselves; only ROS 2 security (SROS 2) proves who they are, and then Lox checks the key. From another machine it is reported at once,
   and from another container on the same bridge with low confidence, unless Docker gave that one the address of the
-  container that stopped: then it is not caught. Beside the real program, on the same machine, it takes about 30 s.
+  container that stopped: then it is caught only if the watcher can see processes or containers. Beside the real program, on the same machine, it takes about 30 s.
 - An impostor that was there before the watcher saw the real program is caught only if the approved list says where the program runs
   (`origin`). One that also forges its network address is not caught.
 - **With ROS 2 security on**, a forged name with another key is reported at once if the list has an `identity`. Not caught: a stolen copy of
   the approved key used on the same machine, another node that shares the approved enclave, and a certificate made by someone who has the
   keystore's CA key. A program without a key is kept out by DDS, so Lox does not report the attempt.
+- **To see processes and containers the watcher needs much access**: root on the robot's processes, and the Docker socket, which gives control of the
+  machine. Someone who controls Docker or is root can copy everything it compares. A program or library changed inside the approved
+  container is not seen.
 - With an `origin` in the list, a real program that dies seconds after the watcher started can cause a false finding of low
-  confidence. The list must be changed when you move or rename the program's file, or its machine gets another address.
+  confidence. The list must be changed when you move or rename the program's file, update its image, start it in another way, or its machine gets another address.
 - An approved program that comes back after more than a minute, or containers that swap addresses, cause a false finding
   of low confidence. One that you move to another machine causes a false finding of high confidence.
 - **It says who can command the robot, not who sent a command.** "Motion followed" is about time, not cause.

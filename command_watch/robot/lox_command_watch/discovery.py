@@ -13,16 +13,19 @@ import fcntl
 import functools
 import ipaddress
 import pathlib
+import queue
 import socket
 import struct
+import threading
 from dataclasses import dataclass, field
 
-from .process import owner
+from .process import NO_COMPOSE, NO_CONTAINER, owner
 
 GROUP = "239.255.0.1"
 LOCAL = "local"  # one of this machine's own addresses
 MAX_PROGRAMS = 1000
 MAX_PACKETS = 500  # per look, so that a flood cannot stop the watcher
+MAX_WAITING, MAX_TRIES = 200, 5
 _ANNOUNCER = bytes.fromhex("000100c2")  # the writer of participant announcements
 _DATA, _END, _STATUS_INFO = 0x15, 1, 0x71
 
@@ -34,8 +37,18 @@ class Origin:
     where: set = field(default_factory=set)  # sender addresses, with this machine's own written as LOCAL
     network: str | None = None  # the container network the address belongs to, if we can tell
     goodbye: bool = False  # it announced that it was leaving
-    uid: int | None = None  # the user it runs as and its program file, only if it runs on this machine
-    program: str | None = None
+    # The rest only for programs on this machine, also in containers. None: we could not see it.
+    uid: int | None = None
+    program: str | None = None  # its file
+    command: str | None = None  # with all arguments; these can hold secrets, so they are kept off the network
+    unit: str | None = None  # systemd's
+    parent: str | None = None  # what started it, with all arguments, and in words that can be shown
+    parent_program: str | None = None
+    container_id: str | None = None
+    container: str | None = None  # its name
+    images: tuple | None = None
+    compose: str | None = None  # project/service
+    pending: set = field(default_factory=set)  # sender addresses that are being looked up
     tries: int = 0
 
     def words(self):
@@ -45,10 +58,33 @@ class Origin:
         text = " and ".join("this machine" if w == LOCAL else w for w in sorted(self.where))
         about = [f"program {self.program}"] if self.program else []
         about += [f"user {self.uid}"] if self.uid is not None else []
+        if self.contained:
+            made = f" of compose service {self.compose}" if self.compose not in (None, NO_COMPOSE) else ""
+            about.append(f"container {self.container or self.container_id[:12]}{made}")
+        elif self.container_id and self.unit:
+            about.append(self.unit)
+        about += [f"started by {self.parent_program}"] if self.parent_program else []
         return text + (f" ({', '.join(about)})" if about else "")
 
     def record(self):
-        return {"addresses": sorted(self.where), "program": self.program, "uid": self.uid}
+        """For everyone: without the command lines."""
+        inside = {"id": self.container_id, "name": self.container, "compose": self.compose, "images": self.images}
+        return {
+            "addresses": sorted(self.where),
+            "program": self.program,
+            "uid": self.uid,
+            "container": inside if self.contained else None,
+            "unit": self.unit,
+            "started_by": self.parent_program,
+        }
+
+    @property
+    def contained(self):
+        return self.container_id not in (None, NO_CONTAINER)
+
+    @property
+    def complete(self):
+        return None not in (self.program, self.parent, self.container)
 
 
 def parse(packet):
@@ -79,8 +115,10 @@ def parse(packet):
 class Discovery:
     """Keeps the origin of each DDS program heard on one ROS domain."""
 
-    def __init__(self, domain):
+    def __init__(self, domain, docker=None):
         self.programs, self.error, self.sock = {}, None, None
+        self.docker, self.waiting = docker, queue.Queue(MAX_WAITING)
+        threading.Thread(target=self._work, daemon=True).start()
         try:
             port = 7400 + 250 * int(domain or 0)
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -124,9 +162,41 @@ class Discovery:
             origin.where.add(where)
             if where != LOCAL:
                 origin.network = container_network(address)
-        if where == LOCAL and origin.program is None and not leaving and origin.tries < 3:
-            origin.tries += 1  # looking through every process costs time, so not for each announcement
-            origin.uid, origin.program = owner(address, port) or (origin.uid, None)
+        if not (origin.complete or leaving or address in origin.pending) and origin.tries < MAX_TRIES:
+            origin.pending.add(address)
+            origin.tries += 1
+            try:  # not here: looking through every process and asking Docker cost time
+                self.waiting.put_nowait((origin, address, port, where == LOCAL))
+            except queue.Full:
+                origin.pending.discard(address)
+
+    def _work(self):
+        while True:
+            origin, address, *at = self.waiting.get()
+            try:
+                self._examine(origin, address, *at)
+            except Exception:  # what is missing stays None, and is reported as not seen
+                origin.container = None
+            origin.pending.discard(address)
+
+    def _examine(self, origin, address, port, local):
+        for name, value in owner(address, port, local=local).items():
+            setattr(origin, name, value)
+        if origin.container_id is None and not local and self.docker:
+            origin.container_id = self.docker.at(address)
+        if origin.container_id == NO_CONTAINER:
+            origin.container, origin.images, origin.compose = NO_CONTAINER, (NO_CONTAINER,), NO_CONTAINER
+        elif origin.container_id and self.docker and (found := self.docker.about(origin.container_id)):
+            origin.images, origin.compose = found["images"], found["compose"] or NO_COMPOSE
+            origin.container = found["name"]
+
+    def sight(self):
+        """What the watcher can look up here, for the status."""
+        tried = [o for o in list(self.programs.values()) if o.tries and not o.pending]
+        return {
+            "processes": "seen" if any(o.program for o in tried) else "not seen" if tried else "nothing to look up yet",
+            "containers": "not asked" if not self.docker else self.docker.error or "seen",
+        }
 
     def origin(self, gid):
         return self.programs.get(gid[:24])

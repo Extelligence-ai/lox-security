@@ -25,8 +25,9 @@ its approved list and its log file are not controlled by the attacker.
 
 | Not caught | Why |
 |---|---|
-| **A forged name on the same machine, soon after the real node stopped, by the same user and program file, or where the watcher cannot see processes** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity; see [Proven identity](#proven-identity-ros-2-security) |
-| **A forged name from a new container that got the stopped one's address** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. A fixed address for the real container prevents it |
+| **A forged name on the same machine, soon after the real node stopped, started in the same way as the real one, or where the watcher cannot see processes and containers** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity; see [Proven identity](#proven-identity-ros-2-security) |
+| **A forged name from a new container that got the stopped one's address, where the watcher cannot see containers or processes** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. [Seeing containers](#which-container-and-who-started-it) or a fixed address prevents it |
+| The same from somebody who can use Docker or is root, and copies the image, command and compose labels | These are what the watcher compares, and whoever controls Docker can write them |
 | A forged name that was there before the watcher started, if the list has no `origin` for it | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
 | A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
 | With ROS 2 security on: a program that has the approved node's own key, on the same machine, or shares its enclave | The key is the identity. From another machine `origin` or `replaced_publisher` still reports it |
@@ -153,8 +154,37 @@ ROS 2's own tools show none of the first three. What stays the same, as measured
   `learn` leaves `program` out. Paths are as the program sees them, so a container can bring its own file under the same path.
 - **Not visible is not the same as wrong.** If an approved value cannot be seen for `origin_grace_s`, the finding has low
   confidence. If no announcement at all is heard, the watcher is `degraded` instead of reporting every publisher.
-- **What still passes:** the same program file run by the same user (also with a library loaded into it), a container with
-  the freed address, and anyone who can send packets with a forged sender address on the robot's network.
+- **What still passes** if only these values are approved: the same program file run by the same user (also with a library loaded into it), a
+  container with the freed address, and anyone who can send packets with a forged sender address on the robot's network.
+
+## Which container, and who started it
+
+An address and a program file can be reused. So the watcher also looks up which container a publisher runs in and what started it. The packet's
+sender address and port lead to the socket, the socket to the process, and the process to the rest:
+
+| Value | From | What the watcher needs | When it changes | Key in the list |
+|---|---|---|---|---|
+| Container ID | Control groups in `/proc/PID/cgroup`, or Docker by address | the host's processes, or the Docker socket | at each recreation, so it is recorded and never approved | |
+| Container name, compose project and service | Docker | the socket | same over restart and recreation; a name that Docker made up is new each time | `container`, `compose` |
+| Image digest | Docker | the socket | at an update | `image` |
+| systemd unit | Control groups | the host's processes | same; a login session has a new number, and is shown as such | `unit` |
+| What started it, with its arguments | `/proc/PID/status`, then the parent's `exe` and `cmdline` | the host's processes, and root with `CAP_SYS_PTRACE` for other users' | same for a unit, `ros2 launch` or a container's own init | `parent` |
+| Its own command line | `/proc/PID/cmdline` | same | same, except the parameter files that `ros2 launch` makes up, which are replaced by `*` | `command` |
+
+- **Two words for a parent that is outside the container:** `container start` is the container's first program, `container runtime` anything entered
+  from outside, such as `docker exec`. In a container that shares the host's process numbers both are `container runtime`.
+- **Who started it** is as far as the system tells: the parent process and the unit. Docker does not record who asked for a container.
+- **With no approved `origin`** the watcher compares with what it saw first. Another compose service, program or user is `replaced_publisher` with
+  high confidence. Another image, unit, parent or command line is low, because an update or an owner who starts the node by hand looks the
+  same. The same compose service with another address is a restart, so swapped addresses no longer cause a false finding.
+- **Command lines can hold passwords.** They are written to `events.jsonl` (`local`) and to `learn`'s proposal, never to the ROS topic, alerts or messages.
+- **The look-up runs beside the main loop**, so that a slow Docker cannot delay other findings. A finding that needs it waits for it, at most `origin_grace_s`.
+- **No access.** `status.json` says under `sight` what can be seen. A value that is in the list and cannot be seen gives a finding of
+  low confidence, and without Docker the watcher is `degraded` if the list has `compose`, `container` or `image`.
+- **Reuse.** What identifies a container is read by the same code as in Release Proof (`lox_release_proof.content.describe`), so an `image` here is the
+  digest that a signed release has.
+- **What still passes:** somebody who controls Docker and copies everything; something changed *inside* the approved container, such as a file it
+  loads or a library put into its environment; and forged packets, as above.
 
 ## Proven identity (ROS 2 security)
 
