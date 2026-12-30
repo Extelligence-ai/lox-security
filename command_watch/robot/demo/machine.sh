@@ -5,7 +5,7 @@
 set -euo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd); rounds=${ROUNDS:-4}
 cd "$(dirname "$0")"
-docker build -q -t lox-demo-machine machine >/dev/null
+docker build -q -t lox-demo-machine -f machine/Dockerfile .. >/dev/null
 start() { # a machine of its own, so that the parts can run at once
   m=lox-machine-$1-$$; trap 'docker rm -f "$m" >/dev/null 2>&1' EXIT
   docker run -d --name "$m" --privileged --cgroupns private --tmpfs /run --tmpfs /tmp --network none -v "$PWD/..:/lox:ro" \

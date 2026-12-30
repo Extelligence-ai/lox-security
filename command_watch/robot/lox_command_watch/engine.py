@@ -12,6 +12,10 @@ from .process import NO_COMPOSE
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
 REPLACED, ORIGIN, IDENTITY = "replaced_publisher", "unapproved_origin", "unapproved_identity"
+PRESENT = "present_at_start"
+_FIRST_GONE = "the first program of this name was gone before its address was known"
+_FIRST_EARLY = "the first program of this name was there before the watcher, so it may have been the wrong one"
+_WHY_PRESENT = "the robot's own software may have been started before the watcher"
 _WHY_LOW = (
     "it could be a stranger that left within about a second, or an approved node's replacement that died right "
     "after a crash"
@@ -31,6 +35,7 @@ class _Seen:
     type: str
     name: str | None = None
     before: tuple | None = None  # the last publisher of this name before it: (first seen, endpoint ID, name last seen)
+    early: bool = False  # it was there before the watcher
     verdict: tuple | None = None  # is it approved here? () for yes, (rule, confidence, what, why unsure) for no
 
 
@@ -97,16 +102,21 @@ def _change(new, old):
 
 
 class Engine:
-    def __init__(self, policy, wall, origin=lambda gid: None, security=None):
+    def __init__(self, policy, wall, origin=lambda gid: None, security=None, first=False, known=(), began=None):
         """``wall`` turns the caller's monotonic time into the timestamp written out. ``origin`` gives the
-        discovery.Origin of an endpoint ID, or None. ``security`` says whether keys are proven."""
+        discovery.Origin of an endpoint ID, or None. ``security`` says whether keys are proven.
+
+        ``first``: the owner starts the robot's software after the watcher, so nothing should be there yet, except the
+        endpoint IDs in ``known``, which the last run saw. ``began`` is when the watcher was started, in the kernel's
+        clock ticks."""
+        self.first, self.known, self.began, self.told = first, set(known), began, False
         self.security = security or Security({})
         self.policy, self.s, self.wall, self.origin = policy, policy.settings, wall, origin
         self.seen = {t: {} for t in policy.topics}
         self.looked = {t: None for t in policy.topics}
         self.brief = {t: {} for t in policy.topics}  # left unnamed since the last look, beside every approved one
         self.usual = {t: {} for t in policy.topics}  # approved name -> the origins it was first seen from
-        self.doubted = set()  # (topic, name) whose usual origin was only learnt from a replacement
+        self.doubted = {}  # (topic, name) whose usual origin may be an impostor's -> why
         self.latest = {
             t: {} for t in policy.topics
         }  # approved name -> its newest (first seen, endpoint ID), and when the name was last seen
@@ -140,6 +150,9 @@ class Engine:
                 self.deaf[topic] = now
             out += self._track(now, topic, endpoints)
             active.update(self._judge(now, topic))
+        if self.ready(now) and not self.told:
+            self.told = True
+            out += self._already_there(now)
         suppressed = 0
         for key, publishers in active.items():
             f = self.open.get(key)
@@ -179,6 +192,30 @@ class Engine:
             )
         return out
 
+    def ready(self, now):
+        """True once whatever was there before the watcher has been found: only then should the robot's software start."""
+        return self.started is not None and now - self.started >= self.s["settle_s"]
+
+    def _already_there(self, now):
+        there = {
+            t: sorted({s.name or "one without a name" for s in seen.values() if s.early})
+            for t, seen in self.seen.items()
+        }
+        there = {t: names for t, names in there.items() if names}
+        if not there:
+            return []
+        words = "; ".join(f"{', '.join(names)} on {t}" for t, names in there.items())
+        return [
+            {
+                "kind": "note",
+                "robot": self.policy.robot,
+                "time_unix": self.wall(now),
+                "present_at_start": there,
+                "message": f"{self.policy.robot}: already there when the watcher started: {words}. The watcher did not "
+                "see them come, so it knows only as much about them as the approved list says",
+            }
+        ]
+
     def status(self, now):
         commanders = {}
         for topic, seen in self.seen.items():
@@ -204,6 +241,7 @@ class Engine:
             "moving": self.moving if self._odom_fresh(now) else None,
             "open_findings": [f.id for f in self.open.values()],
             "suppressed": self.suppressed,
+            "ready": self.ready(now),
         }
 
     def _track(self, now, topic, endpoints):
@@ -228,6 +266,9 @@ class Engine:
                 )
         for e in endpoints:
             s = seen.setdefault(e.gid, _Seen(now, self.wall(now), self.looked[topic], e.type))
+            origin = self.origin(e.gid)
+            before_us = origin and None not in (origin.started, self.began) and origin.started < self.began
+            s.early = s.early or bool(before_us) or s.first - self.started < self.s["settle_s"]
             if e.name and not s.name:
                 s.before = self.latest[topic].get(e.name)
             s.name = e.name or s.name  # a node shutting down can lose its name before its endpoint
@@ -239,7 +280,7 @@ class Engine:
                 if not usual and s.verdict == () and origin and origin.where:  # heard late
                     usual.append(origin)
                     if s.before:
-                        self.doubted.add((topic, s.name))
+                        self.doubted[topic, s.name] = _FIRST_GONE
                 newest = max((s.first, gid), self.latest[topic].get(s.name, (s.first, gid)))
                 self.latest[topic][s.name] = (*newest[:2], now)
         self.looked[topic] = now
@@ -276,11 +317,11 @@ class Engine:
             s.verdict = (ORIGIN, "low" if wrong[1] else "high", *wrong)
             return
         confidence, what, unsure = "low", [], []
-        doubt = "the first program of this name was gone before its address was known"
+        doubt = self.doubted.get((topic, s.name), _FIRST_GONE)
         known_place = (allowed and allowed.addresses) or (s.before and _same_machine_number(gid, s.before[1]))
         if where and not usual and s.before and not known_place:
             usual.append(origin)
-            self.doubted.add((topic, s.name))
+            self.doubted[topic, s.name] = _FIRST_GONE
             what.append(f"from {', '.join(sorted(where))}, which cannot be compared with the earlier one")
             unsure.append(doubt)
         elif where and not (known := [u for u in usual if where & u.where or _same_container(origin, u)]):
@@ -376,6 +417,9 @@ class Engine:
                 continue
             if s.verdict and s.name in self.policy.topics[topic]:
                 bad.setdefault((s.verdict[0], topic, s.name, s.verdict[1]), {})[gid] = s
+            if self.first and s.early and gid not in self.known and self.ready(now) and not self._proven(topic, gid, s):
+                bad.setdefault((PRESENT, topic, s.name, "low"), {})[gid] = s
+                self.doubted.setdefault((topic, s.name), _FIRST_EARLY)
             if s.name and age > self.s["restart_grace_s"]:
                 settled.setdefault(s.name, {})[gid] = s
         for name, publishers in settled.items():
@@ -383,11 +427,18 @@ class Engine:
                 bad[DUPLICATE, topic, name, "high"] = publishers
         return bad
 
+    def _proven(self, topic, gid, s):
+        """It holds the approved key, so when it came does not matter."""
+        approved = self.policy.identities.get(topic, {}).get(s.name)
+        return bool(approved) and self.security.state == PROVEN and key_id(gid) == key_id_of(approved)
+
     def _new(self, key, publishers, now):
         rule, topic, identity, confidence = key
         gid, s = max(publishers.items(), key=lambda x: x[1].first)  # the newest is the news
         left = rule == UNIDENTIFIED and confidence == "low"
         what, unsure = s.verdict[2:] if rule in (REPLACED, ORIGIN, IDENTITY) else ("", _WHY_LOW if left else "")
+        if rule == PRESENT:
+            what, unsure = "which was already there when the watcher started", _WHY_PRESENT
         return _Finding(
             rule,
             topic,
@@ -446,13 +497,14 @@ class Engine:
             REPLACED: f"a new publisher named {f.name}, {f.what},",
             ORIGIN: f"a publisher named {f.name}, {f.what},",
             IDENTITY: f"a publisher named {f.name}, {f.what},",
+            PRESENT: f"a publisher named {f.name}, {f.what},",
         }[f.rule]
         what = {"opened": "can command", "motion": "can command", "closed": "no longer seen on"}[event]
         message = f"{who} {what} {f.topic}; {words}"
         if f.left:
             closed = " (report closed)" if event == "closed" else ""
             message = f"a publisher on {f.topic} left before saying which node it is{closed}; {f.unsure}; {words}"
-        elif f.rule in (REPLACED, ORIGIN, IDENTITY):
+        elif f.rule in (REPLACED, ORIGIN, IDENTITY, PRESENT):
             doubt = f.unsure or ("an ordinary restart does not look like this" if f.rule == REPLACED else "")
             message = f"{who} {what} {f.topic}; {doubt + '; ' if doubt else ''}{words}"
         if f.confidence == "low":

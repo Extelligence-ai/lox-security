@@ -7,6 +7,7 @@ import math
 import os
 import pathlib
 import signal
+import socket
 import sys
 import time
 
@@ -23,9 +24,11 @@ from .engine import Endpoint, Engine
 from .identity import OFF, OPEN, Security
 from .output import Output, for_others
 from .policy import PolicyError, _full_name, propose
+from .process import started
 from .who import Gather, classify, render
 
 EVENTS_TOPIC = "/lox/command_watch"
+RELOAD_S = 30.0  # how often a signed list is checked again
 _UNKNOWN = ("", "_NODE_NAME_UNKNOWN_", "_NODE_NAMESPACE_UNKNOWN_")
 
 
@@ -67,7 +70,20 @@ def _start(name, **options):
         raise PolicyError(f"could not join with ROS 2 security on; check the enclave and its files: {exc}") from exc
 
 
-def watch(policy, directory):
+def _tell_systemd(text):
+    """systemd's own protocol (sd_notify), for Type=notify and WatchdogSec. Does nothing without systemd."""
+    where = os.environ.get("NOTIFY_SOCKET")
+    if where:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                s.sendto(text.encode(), "\0" + where[1:] if where[0] == "@" else where)
+        except OSError:
+            pass  # systemd then restarts us, which is what it is for
+
+
+def watch(policy, directory, signed=None, first=False):
+    """``signed``: (the release that the list is from, warnings, how to read it again)."""
+    release, stale, reload = signed or (None, [], None)
     identities = {i for names in policy.identities.values() for i in names.values()}
     security = Security(os.environ).know(identities)
     if identities and security.state == OFF:
@@ -83,7 +99,12 @@ def watch(policy, directory):
     docker = Docker()
     discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"), docker)
     needs_docker = any(a.needs_docker for names in policy.origins.values() for a in names.values())
-    engine = Engine(policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin, security)
+    last = out.previous
+    known = {g for by_name in (last or {}).get("commanders", {}).values() for p in by_name for g in p["endpoints"]}
+    began = started("/proc/self")
+    engine = Engine(
+        policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin, security, first, known, began
+    )
 
     def on_odometry(msg):
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
@@ -122,6 +143,10 @@ def watch(policy, directory):
         if needs_docker and docker.error:
             status["reasons"] = status["reasons"] + [f"cannot see containers, which the list approves: {docker.error}"]
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
+        status["list"] = {"approved_by": policy.approved_by, "signed": bool(release), **(release or {})}
+        if stale:
+            status["reasons"] = status["reasons"] + stale
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
         status["sight"] = discovery.sight()
         status["origins"] = discovery.error or ("heard" if discovery.programs else "no DDS announcement heard")
         status["alerts"], problem = alerts.status(), alerts.problem()
@@ -136,17 +161,18 @@ def watch(policy, directory):
         )
         _say(f"{policy.robot}: {message}")
 
-    last = out.previous
     gap = (
         {}
         if last is None
         else {"not_watching_since_unix": last["time_unix"], "previous_stop_was_clean": last.get("state") == "stopped"}
     )
-    lifecycle("starting", f"watcher started, list approved by {policy.approved_by}", **gap)
+    by = f", signed in release {release['release_id']} (sequence {release['sequence']})" if release else ""
+    lifecycle("starting", f"watcher started, list approved by {policy.approved_by}{by}", **gap)
     _say(f"{policy.robot}: {names_note}")
     if alerts.on:
         _say(f"{policy.robot}: alerts are on for findings: {', '.join(alerts.events)}")
     next_look = next_status = 0.0
+    next_reload, told_ready = time.monotonic() + RELOAD_S, False
     failure = "watcher failed"
     try:
         while not stop:
@@ -177,6 +203,18 @@ def watch(policy, directory):
                 )
             if events or now >= next_status:
                 next_status = now + 1.0
+                _tell_systemd("WATCHDOG=1")
+                if engine.ready(now) and not told_ready:
+                    told_ready = True
+                    _tell_systemd("READY=1")
+                if reload and now >= next_reload:
+                    next_reload = now + RELOAD_S
+                    try:
+                        again, stale = reload()[1:]
+                        if again["sha256"] != release["sha256"]:
+                            stale = ["another list has been signed and accepted: restart the watcher to use it"]
+                    except PolicyError as exc:
+                        stale = [f"the list in use is no longer the signed one: {exc}"]
                 if not events:
                     report_status(now)
         failure = None
@@ -184,10 +222,17 @@ def watch(policy, directory):
         failure = f"watcher failed: {type(exc).__name__}: {exc}"
         raise
     finally:
+        _tell_systemd("STOPPING=1")
         message = failure or "watcher stopped: nobody is watching this robot"
         lifecycle("stopped", message)
         out.write_status(
-            {"kind": "status", "robot": policy.robot, "state": "failed" if failure else "stopped", "reasons": [message]}
+            {
+                "kind": "status",
+                "robot": policy.robot,
+                "state": "failed" if failure else "stopped",
+                "reasons": [message],
+                "commanders": engine.status(time.monotonic())["commanders"],
+            }
         )
         waiting = alerts.close(2.0)
         if waiting:

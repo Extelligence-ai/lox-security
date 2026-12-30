@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs a command as in a shell where ROS 2 is sourced and Lox is installed.
+. /opt/ros/jazzy/setup.sh
+export PYTHONPATH="/lox:/release_proof:$PYTHONPATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ROS_LOG_DIR="${ROS_LOG_DIR:-/tmp/ros}"
+exec "$@"

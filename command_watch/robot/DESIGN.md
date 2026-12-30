@@ -7,8 +7,8 @@ command topic, calls no service and blocks nothing.
 ## Threat model
 
 Anyone who can reach the robot's DDS network can publish on `/cmd_vel`. We assume a stray or hostile
-program joins the ROS graph from another process, container or machine. We assume the watcher's own host,
-its approved list and its log file are not controlled by the attacker.
+program joins the ROS graph from another process, container or machine. We assume the watcher's own host
+and its log file are not controlled by the attacker. The approved list can be [signed](#signed-list-and-start-at-boot).
 
 | Caught | How |
 |---|---|
@@ -28,7 +28,7 @@ its approved list and its log file are not controlled by the attacker.
 | **A forged name on the same machine, soon after the real node stopped, started in the same way as the real one, or where the watcher cannot see processes and containers** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity; see [Proven identity](#proven-identity-ros-2-security) |
 | **A forged name from a new container that got the stopped one's address, where the watcher cannot see containers or processes** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. [Seeing containers](#which-container-and-who-started-it) or a fixed address prevents it |
 | The same from somebody who can use Docker or is root, and copies the image, command and compose labels | These are what the watcher compares, and whoever controls Docker can write them |
-| A forged name that was there before the watcher started, if the list has no `origin` for it | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
+| A forged name that was there before the watcher started, if the list has no `origin` for it and Lox does not [start first](#signed-list-and-start-at-boot) | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops. It only writes a `note` that the publisher was already there |
 | A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
 | With ROS 2 security on: a program that has the approved node's own key, on the same machine, or shares its enclave | The key is the identity. From another machine `origin` or `replaced_publisher` still reports it |
 | Commands injected through an approved program | A web client of rosbridge, a bridge, or a topic upstream of the approved node looks like the approved node. Watch each topic in the chain |
@@ -69,7 +69,7 @@ its approved list and its log file are not controlled by the attacker.
   publishers. The watcher ships a Fast DDS profile that announces it every 0.2 s, unless the owner has set a
   profile. Other DDS vendors ignore it.
 - **The owner approves.** `learn` writes a proposal with `approved_by` empty; `watch` refuses to start
-  until a person fills it in. It is a speed bump against accidents, not a signature.
+  until a person fills it in. It is a speed bump against accidents, not a signature; the list can be signed too, see below.
 - **Output.** JSON lines on disk, and the same JSON in `std_msgs/String` on `/lox/command_watch`. A status
   message follows every finding, because Bagel's event rules fire on a false-to-true change and would
   otherwise merge two findings in a row.
@@ -185,6 +185,35 @@ sender address and port lead to the socket, the socket to the process, and the p
   digest that a signed release has.
 - **What still passes:** somebody who controls Docker and copies everything; something changed *inside* the approved container, such as a file it
   loads or a library put into its environment; and forged packets, as above.
+
+## Signed list and start at boot
+
+**Signed list.** `approved_by` is a speed bump, not a signature. With `--signed-state` the watcher accepts the list only as a file of the release that this robot
+accepted with `lox-verify verify --accept` ([Release Proof](../../release_proof/README.md)). The owner puts it into the release's files as
+`command-watch/approved.yaml`; the format of releases does not change.
+
+- The watcher checks the owner's signature, that the release is meant for this robot, was not replaced by an older one, and that the list is that
+  file, byte for byte. It parses the bytes it checked. Otherwise it does not start, exits with 2, and `check` says why.
+- **An expired release or a wrong clock only degrades it.** The list is still the owner's, and refusing it would leave nobody watching.
+- Every 30 s it checks again. A list that no longer fits, or a newly accepted one, makes it `degraded`; the list in use stays until a restart.
+- The image digests in `origin` can be the ones in the same release's containers. Nothing compares the two yet.
+- It protects against somebody who can write the list. Somebody who is root can also change the watcher's command line, or the trusted keys.
+
+**Start first.** With systemd (`Type=notify`) or compose (`check --ready`) the robot's software waits until the watcher is ready: it listens, and `settle_s` (3 s) have passed, in
+which programs that were already there answer. If Lox cannot start, the robot starts anyway.
+
+| A publisher with an approved name that | Without `--starts-first` | With it |
+|---|---|---|
+| was there before the watcher | `note`, naming it | `present_at_start`, **low confidence** |
+| was already seen by the last run (same endpoint ID in `status.json`) | in the note | nothing: the watcher was restarted, not the robot |
+| came while the watcher was stopped | in the note | `present_at_start`, low |
+| proved the approved key | in the note | nothing |
+
+- "Was there before" means found within `settle_s`, or, where the watcher can see processes, started before the watcher.
+- It is low because a robot whose units are not ordered looks the same. A wrong `origin` or key is a finding of its own, with high confidence.
+- What was usual for a name is doubtful if its first program was already there, so later differences have low confidence too.
+- **What still passes:** an impostor that starts between the watcher and the real node looks like the real one if only its name is approved; and one
+  that is there first and copies an earlier endpoint ID, which a program can choose.
 
 ## Proven identity (ROS 2 security)
 

@@ -11,7 +11,7 @@ OK = "/collision_monitor"
 class Sim:
     """Polls every 0.1 s, with odometry, until told otherwise."""
 
-    def __init__(self, count=1, origin=None, identity=None, security=None, **settings):
+    def __init__(self, count=1, origin=None, identity=None, security=None, more=None, **settings):
         self.e = Engine(
             parse_policy(
                 {
@@ -25,8 +25,9 @@ class Sim:
             wall=lambda t: t,
             origin=lambda gid: self.origins.get(gid),
             security=security,
+            **(more or {}),
         )
-        self.origins = {}
+        self.origins, self.there = {}, []
         self.t, self.pubs, self.subs, self.speed, self.out = 100.0, {"ok1": OK}, 1, 0.0, []
 
     def run(self, seconds):
@@ -36,7 +37,9 @@ class Sim:
             if self.speed is not None:
                 self.e.odometry(self.t, self.speed, 0.0)
             eps = [Endpoint(gid, name, "geometry_msgs/msg/Twist") for gid, name in self.pubs.items()]
-            self.out += self.e.observe(self.t, {"/cmd_vel": (eps, self.subs)})
+            out = self.e.observe(self.t, {"/cmd_vel": (eps, self.subs)})
+            self.there += [x for x in out if "present_at_start" in x]  # said once in every run
+            self.out += [x for x in out if "present_at_start" not in x]
         return self.out[start:]
 
     def findings(self, seconds):
@@ -667,3 +670,52 @@ def test_an_approved_place_is_checked_at_once_and_command_lines_stay_here():
     assert f["publisher"]["origin"]["started_by"] == "container runtime"
     assert f.pop("local") == {"command": "/opt/nav --token s3cret", "started_by": "container runtime"}
     assert "s3cret" not in str(f)
+
+
+def test_says_who_was_there_before_the_watcher_and_when_the_robot_may_start():
+    s = Sim()
+    s.run(2)
+    assert not s.there and not s.e.status(s.t)["ready"]
+    s.run(20)
+    (note,) = s.there
+    assert note["present_at_start"] == {"/cmd_vel": [OK]} and note["kind"] == "note" and s.e.status(s.t)["ready"]
+    s = Sim()
+    s.pubs = {}
+    s.run(4)
+    s.pubs = {"ok1": OK}
+    assert s.findings(20) == [] and s.there == []
+
+
+def test_a_publisher_from_before_a_watcher_that_starts_first_is_a_low_finding():
+    s = Sim(more={"first": True})
+    (f,) = s.findings(60)
+    assert (f["rule"], f["confidence"]) == ("present_at_start", "low") and "was already there" in f["message"]
+    s.pubs = {}
+    assert events(s.findings(10)) == [("closed", "present_at_start")]
+    s.pubs = {"new": OK}
+    assert s.findings(40) == []
+
+
+def test_publishers_that_the_last_run_saw_or_that_hold_the_approved_key_are_not_reported():
+    assert Sim(more={"first": True, "known": ["ok1"]}).findings(20) == []
+    assert events(Sim(more={"first": True, "known": ["other"]}).findings(20)) == [("opened", "present_at_start")]
+    assert secured_sim(more={"first": True}).findings(20) == []
+
+
+def test_a_program_older_than_the_watcher_is_known_as_such_however_late_it_is_found():
+    for started, found in ((99, ["present_at_start"]), (101, [])):
+        s = Sim(more={"first": True, "began": 100})
+        s.pubs, s.origins = {}, {"ok1": place(started=started)}
+        s.run(10)
+        s.pubs = {"ok1": OK}
+        assert [f["rule"] for f in s.findings(20)] == found
+
+
+def test_the_real_node_after_an_early_impostor_is_only_a_low_finding():
+    s = Sim(more={"first": True})
+    s.origins = {"ok1": place(program="/opt/evil"), "new": place()}
+    s.run(20)
+    s.pubs = {"new": OK}
+    f = [x for x in s.findings(3) if x["event"] == "opened"]
+    assert [(x["rule"], x["confidence"]) for x in f] == [("replaced_publisher", "low")]
+    assert "may have been the wrong one" in f[0]["low_confidence_reason"]

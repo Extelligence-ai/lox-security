@@ -87,9 +87,18 @@ def _about(pid):
         found = {"program": describe(exe, args, os.readlink(pid / "cwd")), "command": command(exe, args)}
         found.update(_group((pid / "cgroup").read_text()))
         found.update(_parent(pid))
+        found["started"] = started(pid)
         return found
     except OSError:
         return {}
+
+
+def started(pid):
+    """When a process was started, in the kernel's clock ticks since boot."""
+    try:
+        return int((pathlib.Path(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19])
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 def _args(pid):

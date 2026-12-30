@@ -91,6 +91,7 @@ class Proc:
             (p / "fd" / str(i)).symlink_to(f"socket:[{inode}]")
         (p / "cmdline").write_text("\0".join(args) + "\0")
         (p / "cgroup").write_text(groups)
+        (p / "stat").write_text(f"{pid} (a) b) S {parent} " + "0 " * 17 + "4200 0 0")
         (p / "status").write_text(f"Name:\tx\nPPid:\t{parent}\nNSpid:\t{spaces}\n")
         return p
 
@@ -116,6 +117,7 @@ def test_a_program_in_another_container_and_a_copy_started_from_outside(tmp_path
         "unit": "no systemd unit",
         "parent": "/sbin/docker-init -- nav",
         "parent_program": "/sbin/docker-init",
+        "started": 4200,
     }
     assert copy == real | {"parent": "container runtime", "parent_program": "container runtime"}
     assert owner("172.18.0.4", 7411, tmp_path, local=False) == {}

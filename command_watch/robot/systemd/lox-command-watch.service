@@ -1,0 +1,37 @@
+# Starts Command Watch at boot, before the robot's software. How to install it: ../README.md, "Start at boot".
+[Unit]
+Description=Lox Command Watch: who can command this robot
+Documentation=https://github.com/Extelligence-ai/lox-security
+# A robot that must start without a network needs neither line. The watcher also listens on networks that come up later.
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# "Started" means: it is listening and has found what was there before it. Units with After= on this one wait for that.
+Type=notify
+TimeoutStartSec=60
+WatchdogSec=30
+Restart=always
+RestartSec=2
+# ROS_DISTRO, ROS_DOMAIN_ID, RMW_IMPLEMENTATION, ROS_SECURITY_... and LOX_ALERT_URL_FILE go in this file.
+Environment=ROS_DISTRO=jazzy ROS_LOG_DIR=/var/log/lox/ros
+EnvironmentFile=-/etc/lox/command-watch.env
+LogsDirectory=lox
+ExecStart=/bin/bash -c '. "/opt/ros/$ROS_DISTRO/setup.bash" && exec /opt/lox/bin/lox-command-watch watch \
+  --policy /opt/robot/release/command-watch/approved.yaml --signed-state /var/lib/lox-release \
+  --dir /var/log/lox/command-watch --starts-first'
+
+# Root, to see other users' programs, but without the rest of root's rights.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lox-release
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

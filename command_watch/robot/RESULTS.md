@@ -237,9 +237,35 @@ took that long to start: times are counted from the command that starts it.
 
 Tried by hand: a node under `ros2 launch` was killed and respawned three times without a finding, and `learn` proposed the launch command as `parent`. A filtering proxy in front of the Docker socket gave the same answers and refused to create a container. 185 unit tests pass.
 
+## Signed list and start at boot (29 December 2026)
+
+`demo/boot.sh OUTPUT_DIR`: computers with systemd (each one a container) with the shipped unit, `--starts-first`, a list from `learn`, and a release signed with fresh keys.
+Six at once, load average about 240. "Appeared" is the moment of the reboot command, so the seconds include the boot. Shortened output:
+
+```
+FAILED; /opt/robot/release/command-watch/approved.yaml is not the list that was signed in release nav-stack-7
+(exit 2)
+the robot's own software: active
+takeover from a program that started before Lox at boot: 4 tried, 4 caught: {'unapproved_origin, high': 4}; other: {'present_at_start, low': 4}
+  seconds after it appeared: median 16.85, max 17.31
+takeover from the same, with only the name approved: 4 tried, 4 caught: {'present_at_start, low': 4}; other: none
+takeover from a program that came while the watcher was stopped, with only the name approved: 4 tried, 4 caught: {'present_at_start, low': 4}; other: {'replaced_publisher, low': 4}
+boots restarts: 8, findings: none
+again restarts: 8, findings: none
+```
+
+- "boots" are ordinary reboots; "again" are restarts and kills of the watcher alone, with the robot running.
+- The four other low findings are about the real node, when it came back after the impostor. Before a fix made here the first of them had high confidence.
+- The first line: the list was edited on the robot, so the watcher did not start, and the robot's software did.
+- With compose ([demo/first.yaml](demo/first.yaml)): 5 ordinary starts of the whole robot, 0 findings.
+- With only 21 ordinary starts and no finding, the true rate could still be about 13%.
+
+191 unit tests pass, and 9 for the signed list among those of Release Proof.
+
 ## Not run
 
-Podman, Kubernetes; Docker on a robot computer instead of Docker Desktop.
+Podman, Kubernetes; Docker on a robot computer instead of Docker Desktop; a real computer's boot, where the
+network can come up late; a release signed by several people.
 
 An attack on the DDS vendors' own check of keys; a robot whose nodes share one enclave; security with Nav2.
 

@@ -1,0 +1,11 @@
+# On top of compose.yaml: the robot's containers start once the watcher is ready, as with systemd's After=.
+# `--ready` does not wait for the robot, which is not there yet. Use plain `check` from outside for the real health.
+services:
+  watcher:
+    command: python3 -m lox_command_watch watch --policy ${POLICY:-/data/approved.yaml} --dir /data --starts-first
+    healthcheck:
+      test: ["CMD", "python3", "-m", "lox_command_watch", "check", "--ready", "--dir", "/data"]
+      interval: 1s
+      retries: 60
+  robot: {depends_on: {watcher: {condition: service_healthy}}}
+  controller: {depends_on: {watcher: {condition: service_healthy}}}
