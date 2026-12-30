@@ -13,7 +13,7 @@ images and containers. It writes its results to the folders and files you choose
 status on the robot's own ROS 2 network, on the topic `/lox/command_watch`, where other programs on that network can read them. Nothing is uploaded
 to Extelligence.
 
-**What leaves your network: alerts, only if you turn them on.** Alerts are off until you give Command Watch an address. It then sends its findings to
+**What Lox itself sends elsewhere: alerts, only if you turn them on.** Alerts are off until you give Command Watch an address. It then sends its findings to
 that one address: to Slack, a sentence with the robot's name, the topic, the program's name and whether the robot moved, and the time; to other addresses, by
 default, the whole finding, which adds details such as connection IDs and speeds. The service at that address handles the data under its own
 privacy terms.
@@ -25,7 +25,8 @@ IP address, under their own privacy terms.
 **The AI agent is yours too.** If you use Lox through an AI agent (Claude, Codex or another), its provider sees the questions you ask and what the Lox
 commands and tools return, such as program, topic, file and container names, under that provider's privacy terms.
 
-**Lox for Bagel.** The add-on runs [Bagel](https://github.com/Extelligence-ai/bagel) with read-only Lox tools added. Bagel has features of its own that
+**Lox for Bagel.** The add-on runs [Bagel](https://github.com/Extelligence-ai/bagel) with read-only Lox tools added.
+Bagel keeps copies of recording data in its own cache folder on that computer (`~/.cache/bagel`). It also has features of its own that
 send data to services you configure: see [Bagel's privacy policy](https://trybagel.com/privacy/).
 
 **How long data is kept.** Extelligence holds nothing from the software. Results stay on your machines until you delete them; Lox does not delete its logs.
