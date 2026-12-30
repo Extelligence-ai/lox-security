@@ -1,0 +1,8 @@
+# The approved list used by measure.sh. run.sh makes its own with `learn`.
+robot: sim-robot-01
+approved_by: demo owner
+topics:
+  /cmd_vel:
+    - node: /collision_monitor
+motion:
+  topic: /odom

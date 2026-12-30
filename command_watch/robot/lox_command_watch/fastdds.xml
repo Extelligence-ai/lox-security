@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fast DDS only, for the watcher's own process: announce ourselves every 0.2 s instead of every 3 s, so
+     that a lost discovery packet costs a short-lived publisher 0.2 s of being unseen rather than 3 s. -->
+<dds>
+  <profiles xmlns="http://www.eprosima.com">
+    <participant profile_name="lox_command_watch" is_default_profile="true">
+      <rtps><builtin><discovery_config>
+        <leaseDuration><sec>20</sec></leaseDuration>
+        <leaseAnnouncement><nanosec>200000000</nanosec></leaseAnnouncement>
+      </discovery_config></builtin></rtps>
+    </participant>
+  </profiles>
+</dds>

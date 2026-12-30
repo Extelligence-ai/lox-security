@@ -1,0 +1,46 @@
+[project]
+name = "lox-bagel"
+version = "0.1.0"
+description = "Ask an AI assistant about Lox robot security findings, through Bagel"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Extelligence AI" }]
+keywords = ["robotics", "ros2", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "bagel-mcp>=2.5.15,<3",
+    "mcp>=1.23",  # from this version a loopback server refuses requests addressed to another host name
+]
+
+[project.scripts]
+lox-bagel = "lox_bagel.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Extelligence-ai/lox-security/tree/main/bagel_addon/addon"
+Repository = "https://github.com/Extelligence-ai/lox-security"
+Issues = "https://github.com/Extelligence-ai/lox-security/issues"
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["lox_bagel"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["lox_bagel"]
+
+[tool.pytest.ini_options]  # here, so that pytest does not use the settings of the repository above
+testpaths = ["tests"]

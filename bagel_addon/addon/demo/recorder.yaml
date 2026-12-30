@@ -1,0 +1,6 @@
+# Added to Lox Command Watch's demo network: records the two topics. It only listens.
+services:
+  recorder:
+    extends: {file: "${WATCH_DEMO}/compose.yaml", service: robot}
+    volumes: ["${ADDON_DEMO}:/addon:ro"]
+    command: python3 /addon/record.py /data/recording.jsonl

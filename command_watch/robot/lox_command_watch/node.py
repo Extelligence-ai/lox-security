@@ -1,0 +1,199 @@
+"""The ROS 2 side: reads the graph and odometry, and publishes findings. Never publishes commands."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import pathlib
+import signal
+import sys
+import time
+
+import rclpy
+from nav_msgs.msg import Odometry
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
+from std_msgs.msg import String
+
+from .alerts import from_env
+from .engine import Endpoint, Engine
+from .output import Output
+from .policy import PolicyError, _full_name, propose
+from .who import Gather, classify, render
+
+EVENTS_TOPIC = "/lox/command_watch"
+_UNKNOWN = ("", "_NODE_NAME_UNKNOWN_", "_NODE_NAMESPACE_UNKNOWN_")
+
+
+def _node(name, namespace):
+    return None if name in _UNKNOWN or namespace in _UNKNOWN else namespace.rstrip("/") + "/" + name
+
+
+def _look(node, topic):
+    found = [Endpoint(bytes(i.endpoint_gid).hex(), _node(i.node_name, i.node_namespace), i.topic_type)
+             for i in node.get_publishers_info_by_topic(topic)]
+    return found, node.count_subscribers(topic)
+
+
+def _say(text):
+    """Names come from the network: keep control characters off the owner's terminal."""
+    print("".join(c if c.isprintable() else "?" for c in text), file=sys.stderr, flush=True)
+
+
+def _start(name, **options):
+    """Our own signal handling: rclpy's would close ROS before the last message is sent."""
+    stop = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.append(True))
+    # Fast DDS reads one of these names depending on its version. The owner's own profile wins.
+    profile = ("FASTDDS_DEFAULT_PROFILES_FILE", "FASTRTPS_DEFAULT_PROFILES_FILE")
+    if not any(v in os.environ for v in profile):
+        os.environ.update(dict.fromkeys(profile, str(pathlib.Path(__file__).with_name("fastdds.xml"))))
+    # In a container on the robot's own network, Fast DDS thinks the robot is local and uses shared memory that the
+    # container does not have: node names and odometry never arrive. UDP always works. The owner's own setting wins.
+    os.environ.setdefault("FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    return rclpy.create_node(name, **options), stop
+
+
+def watch(policy, directory):
+    node, stop = _start("lox_command_watch")
+    pub = node.create_publisher(String, EVENTS_TOPIC, 100)
+    out = Output(directory, lambda text: pub.publish(String(data=text)), time.time)
+    alerts, alerts_failing = from_env(os.environ), False
+    engine = Engine(policy, wall=lambda t: time.time() - (time.monotonic() - t))
+
+    def on_odometry(msg):
+        v, w = msg.twist.twist.linear, msg.twist.twist.angular
+        engine.odometry(time.monotonic(), math.hypot(v.x, v.y), abs(w.z))
+
+    if policy.motion_topic:
+        node.create_subscription(Odometry, policy.motion_topic, on_odometry, qos_profile_sensor_data)
+
+    def lifecycle(state, message, **more):
+        out.emit({"kind": "health", "robot": policy.robot, "time_unix": time.time(), "state": state,
+                  "reasons": [message], **more})
+        _say(f"{policy.robot}: {message}")
+
+    def report_status(now):
+        status = engine.status(now)
+        if out.error:
+            status["reasons"] = status["reasons"] + [out.error]
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
+            _say(f"{policy.robot}: {out.error}")
+        status["alerts"], problem = alerts.status(), alerts.problem()
+        if problem:
+            status["reasons"] = status["reasons"] + [problem]
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
+        out.write_status(status)
+
+    def alerts_changed(state, message):
+        out.emit({"kind": "alerts", "robot": policy.robot, "time_unix": time.time(), "state": state,
+                  "message": message})
+        _say(f"{policy.robot}: {message}")
+
+    last = out.previous
+    gap = {} if last is None else {"not_watching_since_unix": last["time_unix"],
+                                   "previous_stop_was_clean": last.get("state") == "stopped"}
+    lifecycle("starting", f"watcher started, list approved by {policy.approved_by}", **gap)
+    if alerts.on:
+        _say(f"{policy.robot}: alerts are on for findings: {', '.join(alerts.events)}")
+    next_look = next_status = 0.0
+    failure = "watcher failed"
+    try:
+        while not stop:
+            rclpy.spin_once(node, timeout_sec=max(0.0, min(next_look - time.monotonic(), 0.1)))
+            now = time.monotonic()
+            if now < next_look:
+                continue
+            next_look = now + policy.settings["poll_s"]
+            events = engine.observe(now, {t: _look(node, t) for t in policy.topics})
+            for event in events:
+                out.emit(event)  # the local record first
+                alerts.offer(event)
+                _say(event.get("message") or "; ".join([f"{policy.robot}: {event['state'].upper()}", *event["reasons"]]))
+                report_status(now)  # after each one: a Bagel event rule needs a non-match in between
+            problem = alerts.problem()
+            if bool(problem) != alerts_failing:
+                alerts_failing = bool(problem)
+                lost = alerts.status()["undelivered"]
+                alerts_changed(*(("failing", problem) if problem else
+                                 ("working", f"alerts are working again; {lost} not delivered since the start")))
+            if events or now >= next_status:
+                next_status = now + 1.0
+                if not events:
+                    report_status(now)
+        failure = None
+    except Exception as exc:
+        failure = f"watcher failed: {type(exc).__name__}: {exc}"
+        raise
+    finally:
+        message = failure or "watcher stopped: nobody is watching this robot"
+        lifecycle("stopped", message)
+        out.write_status({"kind": "status", "robot": policy.robot,
+                          "state": "failed" if failure else "stopped", "reasons": [message]})
+        waiting = alerts.close(2.0)
+        if waiting:
+            alerts_changed("failing", f"{waiting} alert(s) were still waiting when the watcher stopped")
+        time.sleep(0.2)  # let DDS send it
+        node.destroy_node()
+        rclpy.try_shutdown()
+    return 0
+
+
+def learn(args):
+    for topic in [*args.topic, *([args.motion_topic] if args.motion_topic else [])]:
+        _full_name(topic, "topic")
+    node, stop = _start("lox_command_watch_learn")
+    seen, listeners = {t: {} for t in args.topic}, dict.fromkeys(args.topic, 0)
+    unnamed, names = {}, {}
+    end = time.monotonic() + args.seconds
+    while not stop and time.monotonic() < end:
+        rclpy.spin_once(node, timeout_sec=0.1)
+        for topic in args.topic:
+            endpoints, count = _look(node, topic)
+            listeners[topic] = max(listeners[topic], count)
+            now = {}
+            for e in endpoints:
+                names[e.gid] = e.name or names.get(e.gid)
+                unnamed.setdefault(topic, set()).add(e.gid)
+                if names[e.gid]:
+                    now[names[e.gid]] = now.get(names[e.gid], 0) + 1
+            for name, n in now.items():
+                seen[topic][name] = max(n, seen[topic].get(name, 0))
+    node.destroy_node()
+    rclpy.try_shutdown()
+    if stop:
+        raise PolicyError("learning was interrupted; nothing written")
+    for topic, gids in unnamed.items():
+        seen[topic].update({f"unnamed {g}": 1 for g in gids if not names[g]})
+    deaf = [t for t in args.topic if not listeners[t]]
+    if deaf:
+        raise PolicyError(f"no node is listening on {', '.join(deaf)}: cannot see the robot, nothing written")
+    try:
+        with open(args.out, "x", encoding="utf-8") as f:
+            f.write(propose(args.robot, seen, args.motion_topic))
+    except OSError as exc:
+        raise PolicyError(f"cannot write {args.out}: {exc.strerror}") from exc
+    print(f"Proposal written to {args.out}. Nothing is approved: review it, then fill in approved_by.")
+    return 0
+
+
+def who(args):
+    _say(f"Listening for {args.seconds:g} s, or up to {args.seconds * 3:g} s if discovery is slow...")
+    node, stop = _start("lox_command_watch_who", enable_rosout=False, start_parameter_services=False)
+    begin = now = time.monotonic()
+    seen = Gather(begin)
+    while not stop and (now - begin < args.seconds or not seen.settled(now)) and now - begin < args.seconds * 3:
+        rclpy.spin_once(node, timeout_sec=0.1)
+        topics = {t: (types, *_look(node, t)) for t, types in node.get_topic_names_and_types() if classify(t, types)}
+        now = time.monotonic()
+        seen.look(now, topics, {_node(*n) or "?" for n in node.get_node_names_and_namespaces()})
+    node.destroy_node()
+    rclpy.try_shutdown()
+    if stop:
+        print("Interrupted: no answer.", file=sys.stderr)
+        return 2
+    report = seen.report(now - begin, os.environ.get("ROS_DOMAIN_ID") or "0", time.time(), seen.settled(now))
+    print(json.dumps(report, indent=2) if args.json else render(report))
+    return {"motion_topics": 0, "no_motion_topics": 1, "nothing": 2}[report["saw"]]

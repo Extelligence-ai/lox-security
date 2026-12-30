@@ -1,0 +1,29 @@
+# Everything is on one private Docker network: no outgoing NAT, no published ports.
+# UDP only: Fast DDS can give two containers the same machine ID, and then tries shared memory they do not share.
+x-ros: &ros
+  image: ros:jazzy-ros-core@sha256:885b17f20c86b1217a9d4f4caee65069828fa0141d8d64e1bb3b85fa8af61765
+  working_dir: /lox
+  environment: {FASTDDS_BUILTIN_TRANSPORTS: UDPv4, PYTHONPATH: /lox, PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", ROS_LOG_DIR: /tmp/ros}
+  volumes: ["..:/lox:ro", "data:/data"]
+  networks: [robot]
+  init: true
+  stop_grace_period: 5s
+services:
+  robot: {<<: *ros, command: python3 demo/robot.py}
+  controller: {<<: *ros, command: python3 demo/controller.py}
+  watcher:
+    <<: *ros
+    command: python3 -m lox_command_watch watch --policy ${POLICY:-/data/approved.yaml} --dir /data
+    healthcheck:
+      test: ["CMD", "python3", "-m", "lox_command_watch", "check", "--dir", "/data"]
+      interval: 2s
+      retries: 2
+  tool: {<<: *ros, profiles: [tool], command: sleep infinity}   # for learn and check
+  rogue: {<<: *ros, profiles: [rogue], volumes: ["..:/lox:ro"], command: python3 demo/rogue.py rogue 3}
+networks:
+  robot:
+    # Not `internal: true`: that has no multicast route, so DDS discovery fails. No outgoing NAT instead.
+    driver_opts: {com.docker.network.bridge.enable_ip_masquerade: "false"}
+    ipam: {config: [{subnet: "${SUBNET:-10.213.7.0/28}"}]}   # explicit: Docker's own pool can be used up
+volumes:
+  data:

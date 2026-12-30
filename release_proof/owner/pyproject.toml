@@ -1,0 +1,15 @@
+[project]
+name = "lox-release-signer"
+version = "0.1.0"
+description = "Owner-side signing for Lox Release Proof"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+dependencies = ["lox-security", "cryptography>=48"]
+
+[project.scripts]
+lox-sign = "lox_release_signer.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

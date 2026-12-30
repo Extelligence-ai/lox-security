@@ -1,0 +1,335 @@
+"""The watcher's decisions, with time and the ROS graph supplied by the test."""
+from lox_command_watch.engine import Endpoint, Engine
+from lox_command_watch.policy import parse_policy
+
+OK = "/collision_monitor"
+
+
+class Sim:
+    """Polls every 0.1 s, with odometry, until told otherwise."""
+
+    def __init__(self, count=1, **settings):
+        self.e = Engine(parse_policy({
+            "robot": "r1", "approved_by": "Sam", "topics": {"/cmd_vel": [{"node": OK, "count": count}]},
+            "motion": {"topic": "/odom"}, "settings": settings}), wall=lambda t: t)
+        self.t, self.pubs, self.subs, self.speed, self.out = 100.0, {"ok1": OK}, 1, 0.0, []
+
+    def run(self, seconds):
+        start = len(self.out)
+        for _ in range(round(seconds * 10)):
+            self.t += 0.1
+            if self.speed is not None:
+                self.e.odometry(self.t, self.speed, 0.0)
+            eps = [Endpoint(gid, name, "geometry_msgs/msg/Twist") for gid, name in self.pubs.items()]
+            self.out += self.e.observe(self.t, {"/cmd_vel": (eps, self.subs)})
+        return self.out[start:]
+
+    def findings(self, seconds):
+        return [x for x in self.run(seconds) if x["kind"] == "finding"]
+
+
+def warm(**kw):
+    s = Sim(**kw)
+    s.run(2)
+    return s
+
+
+def events(found):
+    return [(f["event"], f["rule"]) for f in found]
+
+
+def test_approved_publisher_is_quiet_and_listed():
+    s = warm()
+    assert s.findings(60) == []
+    status = s.e.status(s.t)
+    assert status["state"] == "watching"
+    assert [p["node"] for p in status["commanders"]["/cmd_vel"]] == [OK]
+
+
+def test_rogue_raises_one_complete_finding_then_closes():
+    s = warm()
+    s.pubs["bad"] = "/ns/rogue"
+    found = s.findings(30)
+    assert events(found) == [("opened", "unapproved_publisher")]
+    f = found[0]
+    assert (f["robot"], f["topic"], f["publisher"]["node"], f["publisher"]["namespace"]) == (
+        "r1", "/cmd_vel", "rogue", "/ns")
+    assert f["publisher"]["endpoints"][0]["id"] == "bad"
+    assert f["motion"]["result"] == "not_seen" and f["approved_present"] == [OK]
+    assert "caused" not in f["message"]
+    del s.pubs["bad"]
+    closed = s.findings(10)
+    assert events(closed) == [("closed", "unapproved_publisher")]
+    assert closed[0]["finding_id"] == f["finding_id"]
+
+
+def test_motion_that_starts_later_is_reported_once():
+    s = warm()
+    s.pubs["bad"] = "/rogue"
+    s.findings(1)
+    s.speed = 0.2
+    moved = s.findings(5)
+    assert events(moved) == [("motion", "unapproved_publisher")]
+    assert moved[0]["motion"]["result"] == "followed"
+    assert 0.9 < moved[0]["motion"]["seconds_after_seen"] < 1.2
+    assert "motion followed" in moved[0]["message"]
+    s.speed = 0.0
+    s.run(1)
+    s.speed = 0.3
+    assert s.findings(3) == []
+    s.pubs.pop("bad")
+    closed = s.findings(10)[0]
+    assert closed["motion"]["result"] == "followed" and closed["motion"]["peak_linear_mps"] == 0.3
+
+
+def test_robot_already_moving_is_not_called_followed():
+    s = warm()
+    s.speed = 0.2
+    s.run(2)
+    s.pubs["bad"] = "/rogue"
+    found = s.findings(5)
+    assert events(found) == [("opened", "unapproved_publisher")]
+    assert found[0]["motion"]["result"] == "already_moving"
+
+
+def test_motion_between_last_clean_look_and_detection_counts_as_followed():
+    s = warm()
+    s.pubs["bad"] = "/rogue"
+    s.speed = 0.2
+    f = s.findings(0.1)[0]
+    assert f["motion"]["result"] == "followed" and " -" not in f["message"]
+
+
+def test_motion_after_the_publisher_left_is_not_blamed_on_it():
+    s = warm()
+    s.pubs["bad"] = "/rogue"
+    s.run(1)
+    del s.pubs["bad"]
+    s.run(2)
+    s.speed = 0.2
+    found = s.findings(10)
+    assert events(found) == [("closed", "unapproved_publisher")]
+    assert found[0]["motion"]["result"] == "not_seen"
+
+
+def test_no_odometry_means_unknown_and_degraded():
+    s = warm()
+    s.speed = None
+    s.run(5)
+    s.pubs["bad"] = "/rogue"
+    assert s.findings(1)[0]["motion"]["result"] == "unknown"
+    assert s.e.status(s.t)["state"] == "degraded"
+
+
+def test_odometry_returning_while_moving_is_not_called_followed():
+    s = warm()
+    s.speed = None
+    s.pubs["bad"] = "/rogue"
+    s.run(5)
+    s.speed = 0.2
+    assert s.findings(2) == []
+
+
+def test_flapping_rogue_stays_one_finding():
+    s = warm()
+    found = []
+    for i in range(20):
+        s.pubs[f"bad{i}"] = "/rogue"
+        found += s.findings(1)
+        del s.pubs[f"bad{i}"]
+        found += s.findings(1)
+    assert events(found) == [("opened", "unapproved_publisher")]
+    assert len(s.findings(10)[0]["publisher"]["endpoints"]) <= 20
+
+
+def test_clean_and_crash_restarts_are_quiet():
+    s = warm()
+    s.pubs = {}
+    assert s.findings(3) == []
+    s.pubs = {"g0": OK}
+    ghosts = []
+    found = []
+    for i in range(1, 30):  # killed every 3 s; each old endpoint lingers for 20 s
+        s.pubs[f"g{i}"] = OK
+        ghosts.append((s.t + 20, f"g{i - 1}"))
+        for _ in range(30):
+            found += s.findings(0.1)
+            for g in [g for g in ghosts if g[0] <= s.t]:
+                s.pubs.pop(g[1])
+                ghosts.remove(g)
+    assert found == []
+
+
+def test_duplicate_of_an_approved_name():
+    s = warm()
+    s.run(40)
+    s.pubs["fake"] = OK
+    assert s.findings(29) == []
+    f = s.findings(2)
+    assert events(f) == [("opened", "duplicate_approved_name")]
+    assert {e["id"] for e in f[0]["publisher"]["endpoints"]} == {"ok1", "fake"}
+    del s.pubs["fake"]
+    assert events(s.findings(10)) == [("closed", "duplicate_approved_name")]
+
+
+def test_count_allows_that_many():
+    s = warm(count=2)
+    s.pubs["ok2"] = OK
+    assert s.findings(60) == []
+
+
+def test_name_that_arrives_late_is_quiet_but_one_that_never_does_is_not():
+    s = warm()
+    s.pubs = {"new": None}
+    assert s.findings(1) == []
+    s.pubs = {"new": OK}
+    assert s.findings(5) == []
+    s.pubs = {"new": None}  # name withdrawn during shutdown: keep the last one known
+    assert s.findings(5) == []
+    s.pubs = {"new": OK, "raw": None}
+    assert events(s.findings(5)) == [("opened", "unidentified_publisher")]
+
+
+def test_no_listener_is_blind_and_holds_findings_open():
+    s = warm()
+    s.pubs["bad"] = "/rogue"
+    s.run(1)
+    s.pubs, s.subs = {}, 0
+    out = s.run(30)
+    assert [x["state"] for x in out if x["kind"] == "health"] == ["blind"]
+    assert [x for x in out if x["kind"] == "finding"] == []
+    s.pubs, s.subs = {"ok1": OK}, 1
+    out = s.run(10)
+    assert [x["state"] for x in out if x["kind"] == "health"] == ["watching"]
+    assert events([x for x in out if x["kind"] == "finding"]) == [("closed", "unapproved_publisher")]
+
+
+def test_blind_from_the_start_is_reported():
+    s = Sim()
+    s.pubs, s.subs = {}, 0
+    out = s.run(15)
+    assert [x["state"] for x in out] == ["blind"]
+    assert "/cmd_vel" in out[0]["reasons"][0]
+
+
+def test_flood_is_capped_and_counted():
+    s = warm()
+    s.pubs.update({f"b{i}": f"/rogue_{i}" for i in range(150)})
+    out = s.run(2)
+    assert len([x for x in out if x["kind"] == "finding"]) == 100
+    health = [x for x in out if x["kind"] == "health"]
+    assert [h["state"] for h in health] == ["degraded"]
+    assert s.e.status(s.t)["suppressed"] == 50
+
+
+def test_a_clock_step_does_not_rewrite_history():
+    s = warm()
+    step = [0.0]
+    s.e.wall = lambda t: t + step[0]
+    s.pubs["bad"] = "/rogue"
+    s.speed = 0.2
+    first = s.findings(1)[0]
+    step[0] = 500.0
+    del s.pubs["bad"]
+    last = s.findings(10)[0]
+    assert last["first_seen_unix"] == first["first_seen_unix"]
+    assert last["publisher"]["endpoints"] == first["publisher"]["endpoints"]
+    assert last["motion"]["started_unix"] == first["motion"]["started_unix"]
+
+
+def test_publisher_that_leaves_before_naming_itself_is_noted_while_an_approved_one_is_away():
+    """An approved node can look like this while it shuts down (seen in measurements), so it is not a finding."""
+    s = warm()
+    del s.pubs["ok1"]
+    s.pubs["fast"] = None
+    s.run(1)
+    del s.pubs["fast"]
+    out = s.run(1)
+    s.pubs["ok2"] = OK
+    out += s.run(10)
+    assert [(x["kind"], x["topic"], x["endpoint"]) for x in out] == [("note", "/cmd_vel", "fast")]
+
+
+def test_unnamed_publisher_that_leaves_beside_every_approved_one_is_a_finding():
+    """Seen on a loaded simulated TurtleBot3: a one-second rogue discovered 0.1 s before it left."""
+    s = warm()
+    s.pubs["fast"] = None
+    s.run(0.1)
+    del s.pubs["fast"]
+    out = s.run(10)
+    assert [(x["kind"], x["event"], x["rule"]) for x in out] == [
+        ("finding", "opened", "unidentified_publisher"), ("finding", "closed", "unidentified_publisher")]
+    assert out[0]["publisher"]["endpoints"][0]["id"] == "fast" and out[0]["approved_present"] == [OK]
+    assert [x["confidence"] for x in out] == ["low", "low"]
+    why = ("it could be a stranger that left within about a second, or an approved node's replacement that died right "
+           "after a crash; no motion seen")
+    assert [x["message"] for x in out] == [
+        f"r1: LOW CONFIDENCE: a publisher on /cmd_vel left before saying which node it is; {why}",
+        f"r1: LOW CONFIDENCE: a publisher on /cmd_vel left before saying which node it is (report closed); {why}"]
+
+
+def test_every_other_finding_has_high_confidence():
+    s = warm()
+    s.run(40)
+    s.pubs.update(bad="/rogue", raw=None, fake=OK)
+    out = s.run(35)
+    s.pubs = {"ok1": OK}
+    out += s.run(10)
+    assert {(x["rule"], x["confidence"]) for x in out} == {
+        ("unapproved_publisher", "high"), ("unidentified_publisher", "high"), ("duplicate_approved_name", "high")}
+    assert len(out) == 6 and not any("CONFIDENCE" in x["message"] for x in out)
+
+
+def test_low_confidence_finding_does_not_hide_a_confirmed_one_from_the_same_publisher():
+    s = warm()
+    s.pubs["raw"] = None
+    s.run(0.5)
+    del s.pubs["raw"]
+    s.run(1)
+    s.pubs["raw"] = None  # back, and this time it stays
+    assert [(x["event"], x["confidence"]) for x in s.run(4)] == [("opened", "high")]
+
+
+def test_every_approved_publisher_must_be_present_to_report_one_that_left_unnamed():
+    s = warm(count=2)  # only one of the two is running, so the unnamed one may be the other
+    s.pubs["fast"] = None
+    s.run(0.5)
+    del s.pubs["fast"]
+    assert [x["kind"] for x in s.run(10)] == ["note"]
+
+
+def test_known_false_alarm_when_a_crashed_nodes_new_copy_dies_unnamed_has_low_confidence():
+    """KNOWN LIMIT: this raises a false alarm. The owner chose to keep it, marked as low confidence.
+
+    A killed node stays on the graph until its DDS lease ends (about 20 s), so it still counts as present. If its new
+    copy also dies before its name arrives, that looks exactly like a short-lived stranger.
+    """
+    s = warm()  # "ok1" is killed now, but its endpoint lingers
+    s.pubs["copy"] = None
+    s.run(0.8)
+    del s.pubs["copy"]  # the new copy died within a second, never named
+    s.pubs["copy2"] = OK  # the next one stays up
+    out = s.run(18)
+    del s.pubs["ok1"]  # the lease of the killed one ends
+    out += s.run(40)
+    assert [(x["kind"], x["event"], x["rule"], x["confidence"]) for x in out] == [
+        ("finding", "opened", "unidentified_publisher", "low"), ("finding", "closed", "unidentified_publisher", "low")]
+    assert "an approved node's replacement that died right after a crash" in out[0]["message"]
+
+
+def test_crash_restart_whose_new_copy_is_named_before_it_dies_is_quiet():
+    s = warm()
+    s.pubs["copy"] = None
+    s.run(0.3)
+    s.pubs["copy"] = OK
+    s.run(0.3)
+    del s.pubs["copy"]
+    assert s.run(18) == []
+
+
+def test_unidentified_finding_does_not_also_leave_a_note():
+    s = warm()
+    s.pubs["raw"] = None
+    s.run(5)
+    del s.pubs["raw"]
+    assert [x["kind"] for x in s.run(10)] == ["finding"]

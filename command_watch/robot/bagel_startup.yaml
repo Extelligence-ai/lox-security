@@ -1,0 +1,27 @@
+# Add to Bagel's startup manifest (STARTUP_PIPELINES_FILE). Needs rosbridge running on the robot.
+# Needs Bagel's event rules, not in a Bagel release yet: https://github.com/Extelligence-ai/bagel/pull/326
+# The watcher must be running before Bagel starts: Bagel subscribes once, at boot.
+subscriptions:
+  - sink: ros2.bridge
+    host: localhost
+    port: 9090
+    topics: [/lox/command_watch]
+streams:
+  events:
+    # Low confidence has its own names, so it never reads as a confirmed intruder. IS DISTINCT FROM also accepts
+    # findings from a watcher too old to send a confidence.
+    - name: unapproved_commander
+      topic: /lox/command_watch
+      predicate: "json_extract_string(\"/lox/command_watch\"['data'], '$.event') = 'opened' AND json_extract_string(\"/lox/command_watch\"['data'], '$.confidence') IS DISTINCT FROM 'low'"
+    - name: possible_unapproved_commander
+      topic: /lox/command_watch
+      predicate: "json_extract_string(\"/lox/command_watch\"['data'], '$.event') = 'opened' AND json_extract_string(\"/lox/command_watch\"['data'], '$.confidence') = 'low'"
+    - name: motion_followed_unapproved_commander
+      topic: /lox/command_watch
+      predicate: "json_extract_string(\"/lox/command_watch\"['data'], '$.motion.result') = 'followed' AND json_extract_string(\"/lox/command_watch\"['data'], '$.event') <> 'closed' AND json_extract_string(\"/lox/command_watch\"['data'], '$.confidence') IS DISTINCT FROM 'low'"
+    - name: motion_followed_possible_unapproved_commander
+      topic: /lox/command_watch
+      predicate: "json_extract_string(\"/lox/command_watch\"['data'], '$.motion.result') = 'followed' AND json_extract_string(\"/lox/command_watch\"['data'], '$.event') <> 'closed' AND json_extract_string(\"/lox/command_watch\"['data'], '$.confidence') = 'low'"
+    - name: command_watch_not_watching
+      topic: /lox/command_watch
+      predicate: "json_extract_string(\"/lox/command_watch\"['data'], '$.state') IN ('blind', 'stopped', 'failed')"

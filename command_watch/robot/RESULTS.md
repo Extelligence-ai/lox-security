@@ -1,0 +1,94 @@
+# Measured results, 28 December 2026
+
+ROS 2 Jazzy (`ros:jazzy-ros-core`, arm64, Fast DDS 2.14.8) in Docker on a laptop with 12 CPUs. Minimal simulated
+robot, not Gazebo. The machine was heavily loaded by other work (load average about 48 before the final run), and
+six simulated robots ran at once. Expect different numbers on a quiet robot network. Reproduce with
+`demo/measure.sh OUTPUT_DIR`.
+
+An attack is a new program, in another container, that publishes on `/cmd_vel` and drives the robot for one second.
+
+```
+host load before: 48.06
+attacks: 60, reached the robot 60, caught 60 (0 without a name), extra findings 0
+  missed (run, name, seconds alive): []
+  detection after the publisher appeared: median 231 ms, min 22, max 662 (n=60)
+  detection after its first command:      median 106 ms, min -2671, max 487 (n=60)
+  motion result: {'already_moving': 3, 'followed': 57}
+clean restarts: 20, false findings 0, health changes ['starting', 'watching']
+crash restarts: 20, false findings 0, health changes ['starting', 'watching']
+impostor beside the real node: [('duplicate_approved_name', '30.2 s')]
+```
+
+Negative values mean it was reported before it sent a command. `already_moving` (3 of 60): the robot was already
+moving at the last look before the watcher discovered the rogue, so it does not claim that motion followed.
+The impostor was tried once.
+
+## Earlier runs, and what changed
+
+| Run | Attacks missed | False findings | Change made afterwards |
+|---|---|---|---|
+| 1, default Fast DDS discovery | 2 of 25 | 0 of 40 restarts | Report publishers that leave before naming themselves |
+| 2, default Fast DDS discovery | 6 of 60 | 1 of 40 restarts | That report caught nothing and caused the false finding: now a `note` |
+| Two watchers, same 40 attacks | default 0, faster 0 | not measured | 90th percentile 1.00 s default, 0.40 s faster; worst 2.52 s and 0.59 s. Faster announcements adopted |
+| 3, final (above) | 0 of 60 | 0 of 40 restarts | Afterwards only the wording of messages changed |
+
+In runs 1 and 2 some controllers were stopped before they had started publishing, so not every restart counted
+there was a full one. Run 3 waits for the publisher first.
+
+The missed attacks were alive for 1.0 to 2.7 s and did reach the robot. 0 of 60 is not proof of 0: with that sample
+the true miss rate for one-second attacks could still be about 5%.
+
+## Other checks
+
+- 85 unit tests (42 before `who` and alerts): `python3 -m pytest tests` in a ROS 2 shell.
+- `ros2 node info /lox_command_watch` lists three publishers: `/lox/command_watch`, `/parameter_events`, `/rosout`.
+  None is a command topic.
+- With discovery accidentally broken by the container network, the real watcher reported `BLIND`.
+- After `kill -9`, `check` exits 2.
+- Bagel's configuration loader and live event trigger accept `bagel_startup.yaml` and fire each rule correctly on
+  messages captured from the topic, with two rogues at once. The rosbridge connection itself was not run.
+- One sample of the watcher's use: about 19% of one CPU and 39 MiB.
+
+## `who` and alerts
+
+Added after the runs above, which were not repeated. Same laptop, load average about 250. Alerts went only to a stand-in
+server on the same machine. Reproduce with `demo/alerts.sh`.
+
+- Address that never answers: findings were written locally 0.05 to 0.23 s after the rogue appeared (n=7), as with one
+  that works. The watcher reported "alerts are failing: timed out" and `check` exited 1.
+- The address appeared in no file but its own. A flood of 200 findings kept the queue at its limit and counted the rest.
+- `who` from the documented command: 12 and 17 s in total with the robot present, of which 5 s was listening; 22 s to
+  say it saw nothing. A robot started after `who` was found, because it kept listening.
+- `who` does not disturb the robot: it made 28 of 28 expected moves in runs with `who` and 26 of 28 without.
+- Found on the way: in one Docker network the rogue's commands did not reach the robot. Fast DDS had given both
+  containers the same machine ID and used shared memory they do not share. The demo now uses UDP only.
+  `learn` in a `--network host` container lost node names for a similar reason; the README gives the setting.
+
+## Fixes after the simulated TurtleBot3 test
+
+Same laptop and minimal robot. 99 unit tests pass.
+
+- **A publisher that leaves unnamed is now a finding when every approved one is present. This can false-alarm.** We
+  killed the approved node, then ran 48 short copies of it (0 to 0.8 s, orderly exit), about half of them after each
+  of two kills. The new code raised 9 false `unidentified_publisher` findings (8 in an earlier run of the same test);
+  the old code wrote 7 notes and no finding. These findings are now marked `confidence: low` (see below). Only a crash followed by a copy that also dies almost at once does this.
+- 20 clean and 20 crash restarts whose new copy stayed up at least 1.5 s: 0 false findings.
+- From a container sharing the robot's network, `watch`, `learn` and `who` named the approved node with no setting. With
+  `FASTDDS_BUILTIN_TRANSPORTS=DEFAULT` all three lost the name and `watch` lost odometry, so the override is obeyed.
+
+## Low-confidence findings
+
+One kill, then 23 short copies: 5 findings, all `confidence: low`, and the same 5 in `events.jsonl`, on the ROS topic and
+at the stand-in alert address. No `high` finding. The rogue in `demo/run.sh` was `high`. The rules in
+`bagel_startup.yaml` were then run in Bagel's own rule engine (fleet branch, 871a4e2d) on the messages of a second live run
+with 7 low findings and one rogue: 7 `possible_unapproved_commander`, 1 `unapproved_commander`. With Bagel's cap of 6 a
+minute one low event was held back; the cap is per rule, so low ones cannot use up the rogue's. The rosbridge connection
+and the delivery to a fleet were not run.
+
+## Not run
+
+A real Slack address or any other real web address; `who` on a real robot or with other ROS 2 releases.
+
+
+Gazebo, Nav2 or the TurtleBot3 simulation; real robots; other DDS vendors; other ROS 2 releases; a publisher that is
+not a ROS node; more than one command topic at once; long runs.
