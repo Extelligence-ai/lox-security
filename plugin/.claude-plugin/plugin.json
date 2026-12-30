@@ -1,7 +1,7 @@
 {
   "name": "lox-security",
   "description": "A skill for Lox: ask who can command your ROS 2 robot, and whether it runs only the software and models its owner approved. Beta, detect only.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Extelligence",
     "url": "https://github.com/Extelligence-ai"
@@ -12,5 +12,5 @@
   "keywords": ["robotics", "ros2", "security"],
   "privacyPolicyUrl": "https://github.com/Extelligence-ai/lox-security/blob/main/PRIVACY.md",
   "termsOfServiceUrl": "https://github.com/Extelligence-ai/lox-security/blob/main/TERMS.md",
-  "icon": "./assets/icon.png"
+  "icon": "./.claude-plugin/icon.png"
 }

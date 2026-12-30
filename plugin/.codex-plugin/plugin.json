@@ -1,6 +1,6 @@
 {
   "name": "lox-security",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A skill for Lox: ask who can command your ROS 2 robot, and whether it runs only the software and models its owner approved. Beta, detect only.",
   "author": {
     "name": "Extelligence",
@@ -28,7 +28,7 @@
       "Set up Lox to watch who commands this robot.",
       "Is this robot running only the software we approved?"
     ],
-    "composerIcon": "./assets/icon.png",
-    "logo": "./assets/icon.png"
+    "composerIcon": "./.claude-plugin/icon.png",
+    "logo": "./.claude-plugin/icon.png"
   }
 }
