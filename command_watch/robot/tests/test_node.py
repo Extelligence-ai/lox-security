@@ -1,4 +1,5 @@
 """What the ROS side sets up before it joins the network. Needs a ROS 2 shell."""
+
 import os
 import signal
 from types import SimpleNamespace
@@ -13,8 +14,9 @@ TRANSPORTS = "FASTDDS_BUILTIN_TRANSPORTS"
 POLICY = parse_policy({"robot": "r1", "approved_by": "Sam", "topics": {"/cmd_vel": [{"node": "/ok"}]}})
 COMMANDS = {
     "watch": lambda out: node.watch(POLICY, out),
-    "learn": lambda out: node.learn(SimpleNamespace(topic=["/cmd_vel"], motion_topic=None, seconds=1.0, out=out,
-                                                    robot="r1")),
+    "learn": lambda out: node.learn(
+        SimpleNamespace(topic=["/cmd_vel"], motion_topic=None, seconds=1.0, out=out, robot="r1")
+    ),
     "who": lambda out: node.who(SimpleNamespace(seconds=1.0, json=False)),
 }
 

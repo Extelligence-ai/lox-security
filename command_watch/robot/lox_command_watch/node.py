@@ -1,4 +1,5 @@
 """The ROS 2 side: reads the graph and odometry, and publishes findings. Never publishes commands."""
+
 from __future__ import annotations
 
 import json
@@ -30,8 +31,10 @@ def _node(name, namespace):
 
 
 def _look(node, topic):
-    found = [Endpoint(bytes(i.endpoint_gid).hex(), _node(i.node_name, i.node_namespace), i.topic_type)
-             for i in node.get_publishers_info_by_topic(topic)]
+    found = [
+        Endpoint(bytes(i.endpoint_gid).hex(), _node(i.node_name, i.node_namespace), i.topic_type)
+        for i in node.get_publishers_info_by_topic(topic)
+    ]
     return found, node.count_subscribers(topic)
 
 
@@ -71,8 +74,16 @@ def watch(policy, directory):
         node.create_subscription(Odometry, policy.motion_topic, on_odometry, qos_profile_sensor_data)
 
     def lifecycle(state, message, **more):
-        out.emit({"kind": "health", "robot": policy.robot, "time_unix": time.time(), "state": state,
-                  "reasons": [message], **more})
+        out.emit(
+            {
+                "kind": "health",
+                "robot": policy.robot,
+                "time_unix": time.time(),
+                "state": state,
+                "reasons": [message],
+                **more,
+            }
+        )
         _say(f"{policy.robot}: {message}")
 
     def report_status(now):
@@ -88,13 +99,17 @@ def watch(policy, directory):
         out.write_status(status)
 
     def alerts_changed(state, message):
-        out.emit({"kind": "alerts", "robot": policy.robot, "time_unix": time.time(), "state": state,
-                  "message": message})
+        out.emit(
+            {"kind": "alerts", "robot": policy.robot, "time_unix": time.time(), "state": state, "message": message}
+        )
         _say(f"{policy.robot}: {message}")
 
     last = out.previous
-    gap = {} if last is None else {"not_watching_since_unix": last["time_unix"],
-                                   "previous_stop_was_clean": last.get("state") == "stopped"}
+    gap = (
+        {}
+        if last is None
+        else {"not_watching_since_unix": last["time_unix"], "previous_stop_was_clean": last.get("state") == "stopped"}
+    )
     lifecycle("starting", f"watcher started, list approved by {policy.approved_by}", **gap)
     if alerts.on:
         _say(f"{policy.robot}: alerts are on for findings: {', '.join(alerts.events)}")
@@ -111,14 +126,21 @@ def watch(policy, directory):
             for event in events:
                 out.emit(event)  # the local record first
                 alerts.offer(event)
-                _say(event.get("message") or "; ".join([f"{policy.robot}: {event['state'].upper()}", *event["reasons"]]))
+                _say(
+                    event.get("message") or "; ".join([f"{policy.robot}: {event['state'].upper()}", *event["reasons"]])
+                )
                 report_status(now)  # after each one: a Bagel event rule needs a non-match in between
             problem = alerts.problem()
             if bool(problem) != alerts_failing:
                 alerts_failing = bool(problem)
                 lost = alerts.status()["undelivered"]
-                alerts_changed(*(("failing", problem) if problem else
-                                 ("working", f"alerts are working again; {lost} not delivered since the start")))
+                alerts_changed(
+                    *(
+                        ("failing", problem)
+                        if problem
+                        else ("working", f"alerts are working again; {lost} not delivered since the start")
+                    )
+                )
             if events or now >= next_status:
                 next_status = now + 1.0
                 if not events:
@@ -130,8 +152,9 @@ def watch(policy, directory):
     finally:
         message = failure or "watcher stopped: nobody is watching this robot"
         lifecycle("stopped", message)
-        out.write_status({"kind": "status", "robot": policy.robot,
-                          "state": "failed" if failure else "stopped", "reasons": [message]})
+        out.write_status(
+            {"kind": "status", "robot": policy.robot, "state": "failed" if failure else "stopped", "reasons": [message]}
+        )
         waiting = alerts.close(2.0)
         if waiting:
             alerts_changed("failing", f"{waiting} alert(s) were still waiting when the watcher stopped")

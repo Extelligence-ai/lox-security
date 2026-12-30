@@ -21,6 +21,7 @@ def main():
     bin_ = Path(sys.executable).parent
     env = {**os.environ, "LOX_KEY_PASSPHRASE": secrets.token_hex(16)}
     with tempfile.TemporaryDirectory(prefix="lox-bench-") as work:
+
         def run(tool, *args):
             subprocess.run([bin_ / tool, *args], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
 
@@ -41,24 +42,58 @@ def main():
         write()
         for name in ("root", "release"):
             run("lox-sign", "keygen", name)
-        run("lox-sign", "root", "--root-key", "root.pub.json", "--release-key", "release.pub.json",
-            "--sign", "root.pem", "--out", "b")
-        run("lox-sign", "release", "--id", "bench", "--version", "1", "--sequence", "1", "--robot", "r",
-            "--files", "files", "--sign", "release.pem", "--out", "b")
+        run(
+            "lox-sign",
+            "root",
+            "--root-key",
+            "root.pub.json",
+            "--release-key",
+            "release.pub.json",
+            "--sign",
+            "root.pem",
+            "--out",
+            "b",
+        )
+        run(
+            "lox-sign",
+            "release",
+            "--id",
+            "bench",
+            "--version",
+            "1",
+            "--sequence",
+            "1",
+            "--robot",
+            "r",
+            "--files",
+            "files",
+            "--sign",
+            "release.pem",
+            "--out",
+            "b",
+        )
         run("lox-verify", "init", "--state", "s", "--root", "b/1.root.json", "--robot", "r")
         write()  # Same bytes again, so signing has not left the file in the page cache.
-        print(f"{platform.system()} {platform.machine()}, {gib:g} GiB file, load {os.getloadavg()[0]:.0f} "
-              f"on {os.cpu_count()} CPUs")
-        for label, extra in (("manifest only", ["--manifest-only"]), ("uncached", ["--files", "files"]),
-                             ("cached", ["--files", "files"]), ("cached", ["--files", "files"])):
+        print(
+            f"{platform.system()} {platform.machine()}, {gib:g} GiB file, load {os.getloadavg()[0]:.0f} "
+            f"on {os.cpu_count()} CPUs"
+        )
+        for label, extra in (
+            ("manifest only", ["--manifest-only"]),
+            ("uncached", ["--files", "files"]),
+            ("cached", ["--files", "files"]),
+            ("cached", ["--files", "files"]),
+        ):
             before, started = resource.getrusage(resource.RUSAGE_CHILDREN), time.monotonic()
             run("lox-verify", "verify", "b", "--state", "s", *extra)
             wall = time.monotonic() - started
             after = resource.getrusage(resource.RUSAGE_CHILDREN)
             cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
             speed = "" if "only" in label else f", {gib / wall:.2f} GiB/s wall, {gib / cpu:.2f} GiB/s of CPU time"
-            print(f"{label:14} {wall:6.2f} s wall, {cpu:6.2f} s CPU{speed}, "
-                  f"peak {after.ru_maxrss / (1 << 20 if sys.platform == 'darwin' else 1 << 10):.0f} MiB")
+            print(
+                f"{label:14} {wall:6.2f} s wall, {cpu:6.2f} s CPU{speed}, "
+                f"peak {after.ru_maxrss / (1 << 20 if sys.platform == 'darwin' else 1 << 10):.0f} MiB"
+            )
 
 
 if __name__ == "__main__":

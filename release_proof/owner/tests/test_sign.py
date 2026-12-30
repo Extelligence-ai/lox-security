@@ -16,16 +16,52 @@ def work(tmp_path, monkeypatch):
     (tmp_path / "files/model.bin").write_bytes(b"weights")
     for name in ("root1", "root2", "root3", "rel1", "rel2"):
         assert owner.main(["keygen", name]) == 0
-    assert owner.main(["root", "--root-key", "root1.pub.json", "root2.pub.json", "root3.pub.json",
-                       "--root-threshold", "2", "--release-key", "rel1.pub.json",
-                       "--sign", "root1.pem", "root2.pem", "--out", "b"]) == 0
+    assert (
+        owner.main(
+            [
+                "root",
+                "--root-key",
+                "root1.pub.json",
+                "root2.pub.json",
+                "root3.pub.json",
+                "--root-threshold",
+                "2",
+                "--release-key",
+                "rel1.pub.json",
+                "--sign",
+                "root1.pem",
+                "root2.pem",
+                "--out",
+                "b",
+            ]
+        )
+        == 0
+    )
     assert robot.main(["init", "--state", "st", "--root", "b/1.root.json", "--robot", "r1"]) == 0
     return tmp_path
 
 
 def release(sequence, key="rel1.pem", *extra):
-    return owner.main(["release", "--id", f"rel-{sequence}", "--version", "1.0", "--sequence", str(sequence),
-                       "--robot", "r1", "--files", "files", "--sign", key, "--out", "b", *extra])
+    return owner.main(
+        [
+            "release",
+            "--id",
+            f"rel-{sequence}",
+            "--version",
+            "1.0",
+            "--sequence",
+            str(sequence),
+            "--robot",
+            "r1",
+            "--files",
+            "files",
+            "--sign",
+            key,
+            "--out",
+            "b",
+            *extra,
+        ]
+    )
 
 
 def verify(*extra):
@@ -58,8 +94,25 @@ def test_sign_verify_rotate_revoke(work, capsys):
 
 def test_replace_a_lost_root_key(work):
     assert owner.main(["keygen", "root4"]) == 0
-    assert owner.main(["root", "--previous", "b/1.root.json", "--root-key", "root1.pub.json", "root2.pub.json",
-                       "root4.pub.json", "--sign", "root1.pem", "root2.pem", "--out", "b"]) == 0
+    assert (
+        owner.main(
+            [
+                "root",
+                "--previous",
+                "b/1.root.json",
+                "--root-key",
+                "root1.pub.json",
+                "root2.pub.json",
+                "root4.pub.json",
+                "--sign",
+                "root1.pem",
+                "root2.pem",
+                "--out",
+                "b",
+            ]
+        )
+        == 0
+    )
     root = json.loads((work / "b/2.root.json").read_text())["signed"]
     assert root["roles"]["root"]["threshold"] == 2 and len(root["roles"]["root"]["keyids"]) == 3
     assert release(1) == 0 and verify() == 0

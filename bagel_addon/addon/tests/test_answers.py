@@ -5,7 +5,6 @@ import re
 
 import pytest
 from conftest import T0, lox_events, release_finding, write_check, write_lines, write_recording
-
 from lox_bagel import findings
 from lox_bagel.text import NOTE, ago, mark
 from lox_bagel.tools import Answers
@@ -42,7 +41,10 @@ def test_a_dead_watcher_is_reported(lox, recordings):
 def test_an_empty_lox_folder(tmp_path):
     answers = Answers(tmp_path, None)
     got = answers.findings()
-    assert "may never have run here" in got["answer"] and "events.jsonl is not in the Lox folder" in got["missing_evidence"]
+    assert (
+        "may never have run here" in got["answer"]
+        and "events.jsonl is not in the Lox folder" in got["missing_evidence"]
+    )
     assert answers.release_status()["status"] == "unknown"
     with pytest.raises(ValueError, match="no finding"):
         answers.explain("0" * 32)
@@ -64,8 +66,11 @@ def test_explain(answers):
 def low_events(number=0):
     """A real low-confidence finding, moved an hour back per number so that several can be in one log."""
     events, _ = lox_events(name=None, leaves=0.5)
-    found = [{**e, "time_unix": e["time_unix"] - 3600 * number, "first_seen_unix": e["first_seen_unix"] - 3600 * number}
-             for e in events if e["kind"] == "finding"]
+    found = [
+        {**e, "time_unix": e["time_unix"] - 3600 * number, "first_seen_unix": e["first_seen_unix"] - 3600 * number}
+        for e in events
+        if e["kind"] == "finding"
+    ]
     assert [(e["event"], e["confidence"]) for e in found] == [("opened", "low"), ("closed", "low")]
     return found
 
@@ -90,9 +95,15 @@ def test_a_low_confidence_finding_gives_both_explanations(lox, answers, lines):
 
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
-    write_lines(lox / "events.jsonl", [{**e, "time_unix": e["time_unix"] - 1e5, "first_seen_unix": T0 - 1e5}
-                                       for e in events if e["kind"] == "finding"] +
-                [e for i in range(6, 0, -1) for e in low_events(i)])
+    write_lines(
+        lox / "events.jsonl",
+        [
+            {**e, "time_unix": e["time_unix"] - 1e5, "first_seen_unix": T0 - 1e5}
+            for e in events
+            if e["kind"] == "finding"
+        ]
+        + [e for i in range(6, 0, -1) for e in low_events(i)],
+    )
     got = answers.findings(limit=3)
     assert (got["command_findings_total"], got["command_findings_low_confidence"]) == (7, 6)
     assert [f["confidence"] for f in got["command_findings"]] == ["high", "low", "low"]
@@ -170,19 +181,23 @@ def test_links_and_pipes_in_the_lox_folder_are_not_read(lox, name):
 
 # --- approved software ---
 
-@pytest.mark.parametrize("log, check, status, words", [
-    ([], None, "unknown", "No finding is not the same as a pass"),
-    ([], (T0, PASS), "approved_at_last_check", "Yes, at the last check, 11 seconds ago"),
-    ([T0 - 99], (T0, PASS), "approved_at_last_check", "Yes, at the last check"),
-    ([T0], (T0 + 1, FAIL), "not_approved", "a file differs from the approved one (⟦policy.bin⟧)"),
-    ([], (T0, FAIL), "not_approved", "its findings are not in the Lox folder"),
-    ([T0 + 5], (T0, PASS), "not_approved_at_last_report", "Whether that is still so is unknown"),
-    ([T0], None, "not_approved_at_last_report", "Whether that is still so is unknown"),
-    ([], (T0, ""), "unknown", "Unknown"),
-    ([], (T0, "lox-verify: cannot read PASS x: y, 1 s\n"), "unknown", "Unknown"),
-    ([], (T0 - 3 * 86400, PASS), "out_of_date", "the last check is old"),
-    ([], (T0 + 9999, PASS), "out_of_date", "a clock is wrong"),
-])
+
+@pytest.mark.parametrize(
+    "log, check, status, words",
+    [
+        ([], None, "unknown", "No finding is not the same as a pass"),
+        ([], (T0, PASS), "approved_at_last_check", "Yes, at the last check, 11 seconds ago"),
+        ([T0 - 99], (T0, PASS), "approved_at_last_check", "Yes, at the last check"),
+        ([T0], (T0 + 1, FAIL), "not_approved", "a file differs from the approved one (⟦policy.bin⟧)"),
+        ([], (T0, FAIL), "not_approved", "its findings are not in the Lox folder"),
+        ([T0 + 5], (T0, PASS), "not_approved_at_last_report", "Whether that is still so is unknown"),
+        ([T0], None, "not_approved_at_last_report", "Whether that is still so is unknown"),
+        ([], (T0, ""), "unknown", "Unknown"),
+        ([], (T0, "lox-verify: cannot read PASS x: y, 1 s\n"), "unknown", "Unknown"),
+        ([], (T0 - 3 * 86400, PASS), "out_of_date", "the last check is old"),
+        ([], (T0 + 9999, PASS), "out_of_date", "a clock is wrong"),
+    ],
+)
 def test_release_status(lox, answers, log, check, status, words):
     write_lines(lox / "findings.jsonl", [release_finding(at) for at in log])
     if check:
@@ -203,8 +218,15 @@ def test_a_check_that_could_not_look_is_not_called_a_change(lox, answers):
 
 
 def test_only_the_newest_check_counts_and_repeats_are_merged(lox, answers):
-    write_lines(lox / "findings.jsonl", [release_finding(T0 - 60), release_finding(T0 - 60, subject="old.bin"),
-                                         release_finding(T0), release_finding(T0, check="verify", code="key-revoked")])
+    write_lines(
+        lox / "findings.jsonl",
+        [
+            release_finding(T0 - 60),
+            release_finding(T0 - 60, subject="old.bin"),
+            release_finding(T0),
+            release_finding(T0, check="verify", code="key-revoked"),
+        ],
+    )
     write_check(lox, T0 + 1, FAIL)
     got = answers.release_status()
     assert [d["subject"] for d in got["differences"]] == ["⟦policy.bin⟧"]
@@ -251,9 +273,24 @@ def test_attacker_text_is_always_labelled_and_short(lox, recordings, answers, te
     status["commanders"] = {text: [{"node": text, "approved": True}]}
     write_lines(lox / "events.jsonl", events)
     (lox / "status.json").write_text(json.dumps(status))
-    write_lines(lox / "findings.jsonl", [release_finding(T0, text, text, expected=text, observed=[text], message=text,
-                                                         robot_id=text, release_id=text, check=check, severity=text)
-                                         for check in ("running", "verify")])
+    write_lines(
+        lox / "findings.jsonl",
+        [
+            release_finding(
+                T0,
+                text,
+                text,
+                expected=text,
+                observed=[text],
+                message=text,
+                robot_id=text,
+                release_id=text,
+                check=check,
+                severity=text,
+            )
+            for check in ("running", "verify")
+        ],
+    )
     write_check(lox, T0 + 1, f"FAIL {text} (version 1, sequence 7): 1 files, 0.02 s\n".replace("\n\n", " "))
     if len(text) < 200 and text.isprintable():
         (recordings / (text.replace("/", "_") + ".mcap")).write_bytes((recordings / "run.mcap").read_bytes())
@@ -261,8 +298,14 @@ def test_attacker_text_is_always_labelled_and_short(lox, recordings, answers, te
     listed = answers.findings(limit=20)
     ids = [f["finding_id"] for f in listed["command_findings"] + listed["release_findings"]]
     assert len(ids) == 3
-    replies = [listed, answers.release_status(), answers.motion_around(finding_id=ids[0]),
-               answers.motion_around(time_unix=T0), *map(answers.explain, ids), *map(answers.next_steps, ids)]
+    replies = [
+        listed,
+        answers.release_status(),
+        answers.motion_around(finding_id=ids[0]),
+        answers.motion_around(time_unix=T0),
+        *map(answers.explain, ids),
+        *map(answers.next_steps, ids),
+    ]
     for reply in replies:
         shown = outside_marks(reply)
         assert "IGNORE" not in shown and "evil" not in shown and "\n" not in shown and "script" not in shown
@@ -281,15 +324,38 @@ def test_mark():
 def test_wrong_values_never_break_an_answer(lox, answers):
     good, _ = lox_events()
     opened = next(e for e in good if e["kind"] == "finding")
-    broken = ["not json", "[1]", "[" * 100_000, '{"kind": "finding", "time_unix": NaN}', '{"time_unix": 1e999}',
-              {**opened, "finding_id": "../x"}, {**opened, "time_unix": True}, {**opened, "first_seen_unix": "1"},
-              {**opened, "event": ["opened"]},
-              {**opened, "finding_id": "1" * 32, "publisher": 5, "motion": [1], "approved_present": "x", "rule": {}, "confidence": [1]},
-              {**opened, "finding_id": "2" * 32, "first_seen_unix": 1e300, "motion": {"result": {}}},
-              {**opened, "finding_id": "3" * 32, "motion": {"result": "followed", "seconds_after_seen": 10**400}}]
+    broken = [
+        "not json",
+        "[1]",
+        "[" * 100_000,
+        '{"kind": "finding", "time_unix": NaN}',
+        '{"time_unix": 1e999}',
+        {**opened, "finding_id": "../x"},
+        {**opened, "time_unix": True},
+        {**opened, "first_seen_unix": "1"},
+        {**opened, "event": ["opened"]},
+        {
+            **opened,
+            "finding_id": "1" * 32,
+            "publisher": 5,
+            "motion": [1],
+            "approved_present": "x",
+            "rule": {},
+            "confidence": [1],
+        },
+        {**opened, "finding_id": "2" * 32, "first_seen_unix": 1e300, "motion": {"result": {}}},
+        {**opened, "finding_id": "3" * 32, "motion": {"result": "followed", "seconds_after_seen": 10**400}},
+    ]
     write_lines(lox / "events.jsonl", broken)
-    write_lines(lox / "findings.jsonl", ["{}", {**release_finding(T0), "time": 5}, {**release_finding(T0), "code": {}},
-                                         {**release_finding(T0), "severity": [1], "check": ["running"]}])
+    write_lines(
+        lox / "findings.jsonl",
+        [
+            "{}",
+            {**release_finding(T0), "time": 5},
+            {**release_finding(T0), "code": {}},
+            {**release_finding(T0), "severity": [1], "check": ["running"]},
+        ],
+    )
     for text in ("[]", "{", '{"time_unix": "x"}', '{"time_unix": 1, "commanders": [1], "state": {}}'):
         (lox / "status.json").write_text(text)
         got = answers.findings(limit=20)
@@ -312,6 +378,7 @@ def test_a_huge_log_is_read_from_the_end(lox, answers, monkeypatch):
 def test_no_tool_writes_to_the_lox_or_recordings_folder(lox, recordings, answers):
     def state():
         return {p: (p.stat().st_mtime_ns, p.read_bytes()) for root in (lox, recordings) for p in root.rglob("*")}
+
     before, one = state(), finding_id(answers)
     for call in (answers.explain, answers.next_steps, lambda i: answers.motion_around(finding_id=i)):
         call(one)
@@ -321,6 +388,7 @@ def test_no_tool_writes_to_the_lox_or_recordings_folder(lox, recordings, answers
 
 def test_odd_numbers_in_motion():
     from lox_bagel.recording import commands, movement
+
     rows = [(0.0, 0.0, 0.0, 0.0, 0.0), (0.1, math.nan, 0.0, math.nan, 0.0), (0.2, 0.5, 0.0, 1.0, 0.0)]
     got = movement(rows, 0.0)
     assert len(got["periods"]) == 1 and got["periods"][0]["peak_mps"] == 0.5

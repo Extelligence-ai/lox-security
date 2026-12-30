@@ -1,4 +1,5 @@
 """Reads what Lox wrote in its folder. Only four fixed file names, never a path from the caller."""
+
 from __future__ import annotations
 
 import hashlib
@@ -63,8 +64,11 @@ class CommandWatch:
 
     @property
     def watching(self) -> bool:
-        return (self.status is not None and -1 <= self.status_age <= STATUS_MAX_AGE_S
-                and self.status.get("state") in ("watching", "degraded"))
+        return (
+            self.status is not None
+            and -1 <= self.status_age <= STATUS_MAX_AGE_S
+            and self.status.get("state") in ("watching", "degraded")
+        )
 
 
 @dataclass
@@ -141,25 +145,38 @@ def command_watch(folder: Path, now: float) -> CommandWatch:
             if line.get("state") in ("blind", "degraded", "stopped", "failed"):
                 problems.append((at, line["state"], _list(line.get("reasons"))))
             elif gap is not None:
-                problems.append((gap, "not running", [f"the watcher started again {at - gap:.0f} s later"] if at else []))
+                problems.append(
+                    (gap, "not running", [f"the watcher started again {at - gap:.0f} s later"] if at else [])
+                )
         if line.get("kind") != "finding":
             continue
         event, first = line.get("event"), number(line.get("first_seen_unix"))
-        if (at is None or first is None or event not in ("opened", "motion", "closed")
-                or not _ID.match(_text(line.get("finding_id")))):
+        if (
+            at is None
+            or first is None
+            or event not in ("opened", "motion", "closed")
+            or not _ID.match(_text(line.get("finding_id")))
+        ):
             bad += 1
             continue
         publisher = _dict(line.get("publisher"))
         node, namespace = _text(publisher.get("node")), _text(publisher.get("namespace"))
         old = found.get(line["finding_id"])
         found[line["finding_id"]] = CommandFinding(
-            id=line["finding_id"], rule=_text(line.get("rule")), robot=_text(line.get("robot")),
-            topic=_text(line.get("topic")), name=f"{namespace.rstrip('/')}/{node}" if node else None, first_seen=first,
-            last_event=event, type=_text(publisher.get("type")),
+            id=line["finding_id"],
+            rule=_text(line.get("rule")),
+            robot=_text(line.get("robot")),
+            topic=_text(line.get("topic")),
+            name=f"{namespace.rstrip('/')}/{node}" if node else None,
+            first_seen=first,
+            last_event=event,
+            type=_text(publisher.get("type")),
             motion={**_dict(line.get("motion")), "result": _text(_dict(line.get("motion")).get("result"))},
             confidence=_text(line.get("confidence", "high")),  # older logs have none
-            endpoints=_list(publisher.get("endpoints")), approved_present=_list(line.get("approved_present")),
-            times={**(old.times if old else {}), event: at})
+            endpoints=_list(publisher.get("endpoints")),
+            approved_present=_list(line.get("approved_present")),
+            times={**(old.times if old else {}), event: at},
+        )
     if bad:
         notes.append(f"{bad} finding(s) in {COMMAND_LOG} had missing or wrong values and were left out")
     text, _, more = _read(folder, COMMAND_STATUS)
@@ -171,8 +188,14 @@ def command_watch(folder: Path, now: float) -> CommandWatch:
     written = number(status.get("time_unix")) if status else None
     if written is None:
         status = None
-    return CommandWatch(sorted(found.values(), key=lambda f: f.first_seen, reverse=True), status,
-                        None if status is None else now - written, problems, since, notes + more)
+    return CommandWatch(
+        sorted(found.values(), key=lambda f: f.first_seen, reverse=True),
+        status,
+        None if status is None else now - written,
+        problems,
+        since,
+        notes + more,
+    )
 
 
 def _utc(value) -> float | None:
@@ -187,8 +210,12 @@ def release(folder: Path) -> Release:
     found, bad = {}, 0
     for line in lines:
         at = _utc(line.get("time"))
-        if (at is None or line.get("schema") != "lox.finding.v1" or line.get("check") not in ("verify", "running")
-                or not _text(line.get("code"))):
+        if (
+            at is None
+            or line.get("schema") != "lox.finding.v1"
+            or line.get("check") not in ("verify", "running")
+            or not _text(line.get("code"))
+        ):
             bad += 1
             continue
         same = [line.get(k) for k in ("check", "robot_id", "code", "subject", "expected", "observed")]
@@ -209,6 +236,12 @@ def release(folder: Path) -> Release:
         notes = [n for n in notes if "is not in the Lox folder" not in n]  # it is only made when something is wrong
     running = [f for f in found.values() if f.raw["check"] == "running"]
     newest = max((f.last for f in running), default=None)
-    return Release(sorted(found.values(), key=lambda f: f.last, reverse=True),
-                   [f for f in running if f.last == newest], match and match[1], match and match[2],
-                   match and match[3], written if match else None, notes + more)
+    return Release(
+        sorted(found.values(), key=lambda f: f.last, reverse=True),
+        [f for f in running if f.last == newest],
+        match and match[1],
+        match and match[2],
+        match and match[3],
+        written if match else None,
+        notes + more,
+    )

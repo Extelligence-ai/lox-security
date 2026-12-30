@@ -38,7 +38,9 @@ def test_check(tmp_path):
 
 
 def test_check_and_bad_policy_need_no_ros(tmp_path):
-    run = lambda *a: subprocess.run([sys.executable, "-m", "lox_command_watch", *a], capture_output=True, text=True)
+    def run(*args):
+        return subprocess.run([sys.executable, "-m", "lox_command_watch", *args], capture_output=True, text=True)
+
     assert run("check", "--dir", str(tmp_path)).returncode == 2
     r = run("watch", "--policy", str(tmp_path / "none.yaml"), "--dir", str(tmp_path))
     assert r.returncode == 2 and "none.yaml" in r.stderr

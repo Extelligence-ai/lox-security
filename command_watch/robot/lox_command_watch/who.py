@@ -1,4 +1,5 @@
 """Who can move this robot right now? Picks the topics, keeps the picture and words the answer. No ROS here."""
+
 from __future__ import annotations
 
 import re
@@ -8,18 +9,27 @@ QUIET_S = 2.0  # the picture has settled when nothing has changed for this long
 
 # Types made for commanding movement. Some also carry measurements, hence "guess" without a usual name.
 _TYPES = {
-    "geometry_msgs/msg/Twist", "geometry_msgs/msg/TwistStamped",
-    "ackermann_msgs/msg/AckermannDrive", "ackermann_msgs/msg/AckermannDriveStamped", "control_msgs/msg/JointJog",
-    "trajectory_msgs/msg/JointTrajectory", "trajectory_msgs/msg/MultiDOFJointTrajectory",
-    "mavros_msgs/msg/PositionTarget", "mavros_msgs/msg/AttitudeTarget", "mavros_msgs/msg/OverrideRCIn",
-    "px4_msgs/msg/TrajectorySetpoint", "px4_msgs/msg/VehicleCommand",
+    "geometry_msgs/msg/Twist",
+    "geometry_msgs/msg/TwistStamped",
+    "ackermann_msgs/msg/AckermannDrive",
+    "ackermann_msgs/msg/AckermannDriveStamped",
+    "control_msgs/msg/JointJog",
+    "trajectory_msgs/msg/JointTrajectory",
+    "trajectory_msgs/msg/MultiDOFJointTrajectory",
+    "mavros_msgs/msg/PositionTarget",
+    "mavros_msgs/msg/AttitudeTarget",
+    "mavros_msgs/msg/OverrideRCIn",
+    "px4_msgs/msg/TrajectorySetpoint",
+    "px4_msgs/msg/VehicleCommand",
 }
 # Usual names, matched against the last part of the topic.
-_NAMES = re.compile(r"(^|_)(cmd|commands?|setpoint|teleop|joint_trajectory)(_|$)|cmd_?vel|^(drive|joy|goal_pose)$", re.I)
+_NAMES = re.compile(
+    r"(^|_)(cmd|commands?|setpoint|teleop|joint_trajectory)(_|$)|cmd_?vel|^(drive|joy|goal_pose)$", re.I
+)
 _WHY = {
     "type_and_name": "Movement command, by its type and usual name.",
     "type_only": "Guess: this type can carry movement commands, but the name is not a usual one. "
-                 "It may be a measurement.",
+    "It may be a measurement.",
     "name_only": "Guess: the name suggests it can cause movement, but the type does not show that.",
 }
 LIMITS = [
@@ -70,29 +80,57 @@ class Gather:
                 by_name.setdefault(self.names[e.gid], []).append(e.gid)
             left = {self.names[g] for g in ever - {e.gid for e in endpoints}} - {None, *by_name}
             match = classify(topic, types)
-            found.append({"topic": topic, "types": list(types), "match": match, "guess": match != "type_and_name",
-                          "why": _WHY[match], "listeners": listeners,
-                          "publishers": [{"node": n, "endpoints": sorted(g)} for n, g in
-                                         sorted(by_name.items(), key=lambda x: (x[0] is None, x[0] or ""))],
-                          "left_while_listening": sorted(left)})
+            found.append(
+                {
+                    "topic": topic,
+                    "types": list(types),
+                    "match": match,
+                    "guess": match != "type_and_name",
+                    "why": _WHY[match],
+                    "listeners": listeners,
+                    "publishers": [
+                        {"node": n, "endpoints": sorted(g)}
+                        for n, g in sorted(by_name.items(), key=lambda x: (x[0] is None, x[0] or ""))
+                    ],
+                    "left_while_listening": sorted(left),
+                }
+            )
         found.sort(key=lambda t: (t["guess"], not t["publishers"], t["topic"]))
         saw = "motion_topics" if found else "no_motion_topics" if self.nodes else "nothing"
-        return {"schema": SCHEMA, "time_unix": time_unix, "ros_domain_id": domain, "listened_s": round(listened, 1),
-                "settled": settled, "saw": saw, "other_nodes": len(self.nodes), "topics": found, "limits": LIMITS}
+        return {
+            "schema": SCHEMA,
+            "time_unix": time_unix,
+            "ros_domain_id": domain,
+            "listened_s": round(listened, 1),
+            "settled": settled,
+            "saw": saw,
+            "other_nodes": len(self.nodes),
+            "topics": found,
+            "limits": LIMITS,
+        }
 
 
 def render(r):
-    lines = ["Who can move this robot right now?",
-             f"Listened for {r['listened_s']} s on ROS domain {r['ros_domain_id']}; other ROS nodes seen: "
-             f"{r['other_nodes']}.", ""]
+    lines = [
+        "Who can move this robot right now?",
+        f"Listened for {r['listened_s']} s on ROS domain {r['ros_domain_id']}; other ROS nodes seen: "
+        f"{r['other_nodes']}.",
+        "",
+    ]
     if r["saw"] == "nothing":
-        lines += ["SAW NOTHING. This does not mean that nobody can move the robot: most likely this command cannot",
-                  "see it. Check that the robot is on, that this runs on the robot or its network, that ROS_DOMAIN_ID",
-                  "matches the robot's, and that both use the same ROS 2 release and DDS. A robot using ROS 2 security",
-                  "also looks like this. On a slow network try --seconds 20.", ""]
+        lines += [
+            "SAW NOTHING. This does not mean that nobody can move the robot: most likely this command cannot",
+            "see it. Check that the robot is on, that this runs on the robot or its network, that ROS_DOMAIN_ID",
+            "matches the robot's, and that both use the same ROS 2 release and DDS. A robot using ROS 2 security",
+            "also looks like this. On a slow network try --seconds 20.",
+            "",
+        ]
     elif r["saw"] == "no_motion_topics":
-        lines += ["Found ROS nodes, but no topic that looks like a movement command. This does not mean that nobody can",
-                  "move the robot: its command topic may have an unusual name and type, or was not found in time.", ""]
+        lines += [
+            "Found ROS nodes, but no topic that looks like a movement command. This does not mean that nobody can",
+            "move the robot: its command topic may have an unusual name and type, or was not found in time.",
+            "",
+        ]
     for t in r["topics"]:
         lines += [f"{t['topic']}  ({', '.join(t['types'])})", f"  {t['why']}"]
         for p in t["publishers"]:
@@ -108,7 +146,10 @@ def render(r):
             lines.append("  As far as we can see nothing is listening, so commands here may have no effect.")
         lines.append("")
     if not r["settled"] and r["saw"] != "nothing":
-        lines += ["INCOMPLETE: the picture was still changing when time ran out. Run again with a larger --seconds.", ""]
+        lines += [
+            "INCOMPLETE: the picture was still changing when time ran out. Run again with a larger --seconds.",
+            "",
+        ]
     lines += ["Keep in mind:", *(f"- {x}" for x in r["limits"])]
     # Names come from the network: keep control characters off the terminal.
     return "\n".join("".join(c if c.isprintable() else "?" for c in line) for line in lines)

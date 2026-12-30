@@ -66,8 +66,13 @@ def write_recording(path, start=T0 - 10, end=T0 + 20, command_topic="/cmd_vel", 
             if v:
                 writer.write_message(command_topic, twist, speed, round(t * 1e9), round(t * 1e9))
             if odometry:
-                writer.write_message("/odom", odom, {"pose": {"pose": {"position": vector(x)}},
-                                                     "twist": {"twist": speed}}, round(t * 1e9), round(t * 1e9))
+                writer.write_message(
+                    "/odom",
+                    odom,
+                    {"pose": {"pose": {"position": vector(x)}}, "twist": {"twist": speed}},
+                    round(t * 1e9),
+                    round(t * 1e9),
+                )
         writer.finish()
     return path
 
@@ -89,8 +94,14 @@ def lox_events(name="/rogue", leaves=3.0):
         from lox_command_watch.policy import parse_policy
     finally:
         sys.path.remove(str(WATCH))
-    policy = parse_policy({"robot": "sim-robot-01", "approved_by": "owner", "motion": {"topic": "/odom"},
-                           "topics": {"/cmd_vel": [{"node": "/collision_monitor"}]}})
+    policy = parse_policy(
+        {
+            "robot": "sim-robot-01",
+            "approved_by": "owner",
+            "motion": {"topic": "/odom"},
+            "topics": {"/cmd_vel": [{"node": "/collision_monitor"}]},
+        }
+    )
     engine = Engine(policy, wall=lambda t: T0 + t)
     good = Endpoint("aa", "/collision_monitor", "geometry_msgs/msg/Twist")
     bad = Endpoint("bb", name, "geometry_msgs/msg/Twist")
@@ -104,10 +115,21 @@ def lox_events(name="/rogue", leaves=3.0):
 
 
 def release_finding(at, code="file-altered", subject="policy.bin", **more):
-    return {"schema": "lox.finding.v1", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
-            "check": "running", "severity": "error", "code": code, "subject": subject, "expected": "a" * 64,
-            "observed": "b" * 64, "message": "The file differs.", "robot_id": "sim-robot-01", "release_id": "pick-7",
-            "sequence": 7, **more}
+    return {
+        "schema": "lox.finding.v1",
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
+        "check": "running",
+        "severity": "error",
+        "code": code,
+        "subject": subject,
+        "expected": "a" * 64,
+        "observed": "b" * 64,
+        "message": "The file differs.",
+        "robot_id": "sim-robot-01",
+        "release_id": "pick-7",
+        "sequence": 7,
+        **more,
+    }
 
 
 def write_check(folder, at, text):
@@ -137,4 +159,5 @@ def recordings(tmp_path):
 @pytest.fixture
 def answers(lox, recordings):
     from lox_bagel.tools import Answers
+
     return Answers(lox, recordings, now=lambda: T0 + 11)

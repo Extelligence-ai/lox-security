@@ -1,4 +1,5 @@
 """The owner's approved list: read it strictly, and propose one without approving it."""
+
 from __future__ import annotations
 
 import json
@@ -53,8 +54,10 @@ def _full_name(value, where):
 def parse_policy(raw) -> Policy:
     _keys(raw, ("robot", "approved_by", "topics", "motion", "settings"), "approved list")
     for key in ("robot", "approved_by"):
-        _need(isinstance(raw.get(key), str) and raw[key].strip(),
-              f"{key} is empty" + (": review the list, then put your name there" if key == "approved_by" else ""))
+        _need(
+            isinstance(raw.get(key), str) and raw[key].strip(),
+            f"{key} is empty" + (": review the list, then put your name there" if key == "approved_by" else ""),
+        )
     _need(isinstance(raw.get("topics"), dict) and raw["topics"], "topics: list at least one command topic")
     topics = {}
     for topic, entries in raw["topics"].items():

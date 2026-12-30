@@ -1,6 +1,8 @@
 """Commands and motion around a moment, read from a recording by Bagel's own MCAP reader."""
+
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -113,11 +115,20 @@ def commands(rows, moment):
     """rows: (time, m/s, rad/s) sorted by time."""
     bursts = _split(rows, 0.5, lambda r: True)
     return {
-        "messages_before": sum(r[0] < moment for r in rows), "messages_after": sum(r[0] >= moment for r in rows),
-        "bursts": [{"from_s": round(rows[a][0] - moment, 2), "to_s": round(rows[b][0] - moment, 2),
-                    "messages": b - a + 1, "peak_mps": _peak(rows[a:b + 1], 1), "peak_radps": _peak(rows[a:b + 1], 2)}
-                   for a, b in bursts[:MAX_PARTS]],
-        "bursts_not_listed": max(0, len(bursts) - MAX_PARTS)}
+        "messages_before": sum(r[0] < moment for r in rows),
+        "messages_after": sum(r[0] >= moment for r in rows),
+        "bursts": [
+            {
+                "from_s": round(rows[a][0] - moment, 2),
+                "to_s": round(rows[b][0] - moment, 2),
+                "messages": b - a + 1,
+                "peak_mps": _peak(rows[a : b + 1], 1),
+                "peak_radps": _peak(rows[a : b + 1], 2),
+            }
+            for a, b in bursts[:MAX_PARTS]
+        ],
+        "bursts_not_listed": max(0, len(bursts) - MAX_PARTS),
+    }
 
 
 def movement(rows, moment):
@@ -126,15 +137,24 @@ def movement(rows, moment):
     before = [r for r in rows if r[0] < moment]
 
     def distance(some):
-        steps = [math.hypot(b[3] - a[3], b[4] - a[4]) for a, b in zip(some, some[1:])]
+        steps = [math.hypot(b[3] - a[3], b[4] - a[4]) for a, b in itertools.pairwise(some)]
         return round(sum(s for s in steps if math.isfinite(s)), 2)
 
     return {
-        "messages": len(rows), "moving_just_before": None if not before else not _still(before[-1]),
-        "periods": [{"from_s": round(rows[a][0] - moment, 2), "to_s": round(rows[b][0] - moment, 2),
-                     "distance_m": distance(rows[a:b + 1]), "peak_mps": _peak(rows[a:b + 1], 1),
-                     "peak_radps": _peak(rows[a:b + 1], 2)} for a, b in parts[:MAX_PARTS]],
-        "periods_not_listed": max(0, len(parts) - MAX_PARTS)}
+        "messages": len(rows),
+        "moving_just_before": None if not before else not _still(before[-1]),
+        "periods": [
+            {
+                "from_s": round(rows[a][0] - moment, 2),
+                "to_s": round(rows[b][0] - moment, 2),
+                "distance_m": distance(rows[a : b + 1]),
+                "peak_mps": _peak(rows[a : b + 1], 1),
+                "peak_radps": _peak(rows[a : b + 1], 2),
+            }
+            for a, b in parts[:MAX_PARTS]
+        ],
+        "periods_not_listed": max(0, len(parts) - MAX_PARTS),
+    }
 
 
 def around(path: Path, moment: float, before: float, after: float, command_topic=None, odometry_topic=None) -> dict:
@@ -169,13 +189,27 @@ def around(path: Path, moment: float, before: float, after: float, command_topic
         if topic:
             at = _SPEED[topics[topic]]
             result["commands"] = commands(
-                [speed(r) for r in read(topic, [f"{at}linear.x", f"{at}linear.y", f"{at}angular.z"])], moment)
+                [speed(r) for r in read(topic, [f"{at}linear.x", f"{at}linear.y", f"{at}angular.z"])], moment
+            )
         topic = _pick(topics, (ODOMETRY,), odometry_topic, "/odom")
         result["odometry_topic"] = topic
         if topic:
-            result["movement"] = movement([speed(r) for r in read(topic, [
-                "twist.twist.linear.x", "twist.twist.linear.y", "twist.twist.angular.z",
-                "pose.pose.position.x", "pose.pose.position.y"])], moment)
+            result["movement"] = movement(
+                [
+                    speed(r)
+                    for r in read(
+                        topic,
+                        [
+                            "twist.twist.linear.x",
+                            "twist.twist.linear.y",
+                            "twist.twist.angular.z",
+                            "pose.pose.position.x",
+                            "pose.pose.position.y",
+                        ],
+                    )
+                ],
+                moment,
+            )
     except Exception as error:  # Bagel's errors can quote the recording, so name only the kind
         raise RecordingError(f"Bagel could not read that recording ({type(error).__name__})") from None
     return result

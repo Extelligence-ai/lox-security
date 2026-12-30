@@ -2,12 +2,11 @@ import json
 from datetime import timedelta
 
 import pytest
-from testkit import IMAGE_A, NOW, FakeEngine
-from securesystemslib.signer import CryptoSigner
-from tuf.api.metadata import Metadata
-
 from lox_release_proof import store
 from lox_release_proof.verify import verify
+from securesystemslib.signer import CryptoSigner
+from testkit import IMAGE_A, NOW, FakeEngine
+from tuf.api.metadata import Metadata
 
 
 def codes(result):
@@ -64,12 +63,15 @@ def test_missing_artifact_directory(robot, owner, bundle, files, tmp_path):
     assert codes(result) == ["files-unreadable"]
 
 
-@pytest.mark.parametrize("change", [
-    lambda s: s["x-lox"].update(robots=["r1", "r2"]),
-    lambda s: s.update(version=99),
-    lambda s: s.update(expires="2099-01-01T00:00:00Z"),
-    lambda s: s["targets"]["models/policy.bin"].update(length=1),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s["x-lox"].update(robots=["r1", "r2"]),
+        lambda s: s.update(version=99),
+        lambda s: s.update(expires="2099-01-01T00:00:00Z"),
+        lambda s: s["targets"]["models/policy.bin"].update(length=1),
+    ],
+)
 def test_altered_manifest(robot, owner, bundle, files, change):
     doc = json.loads(owner.release(files))
     change(doc["signed"])
@@ -213,16 +215,19 @@ def test_missing_image(robot, owner, bundle, files, artifacts):
     assert run(robot, path, artifacts, engine=FakeEngine(images=[IMAGE_A])).ok
 
 
-@pytest.mark.parametrize("bad", [
-    {"containers": [{"name": "app", "image": "app:latest"}]},
-    {"containers": [{"name": "app", "image": IMAGE_A, "privileged": True}]},
-    {"robots": [], "fleets": []},
-    {"robots": "r1"},
-    {"release_id": ""},
-    {"schema": "lox.release.v2"},
-    {"created": "2099-01-01T00:00:00Z"},
-    {"surprise": 1},
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"containers": [{"name": "app", "image": "app:latest"}]},
+        {"containers": [{"name": "app", "image": IMAGE_A, "privileged": True}]},
+        {"robots": [], "fleets": []},
+        {"robots": "r1"},
+        {"release_id": ""},
+        {"schema": "lox.release.v2"},
+        {"created": "2099-01-01T00:00:00Z"},
+        {"surprise": 1},
+    ],
+)
 def test_signed_but_invalid_release(robot, owner, bundle, files, bad):
     raw = json.loads(owner.release(files))
     raw["signed"]["x-lox"].update(bad)

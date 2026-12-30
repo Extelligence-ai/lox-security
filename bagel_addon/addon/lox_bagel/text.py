@@ -1,4 +1,5 @@
 """Safe wording. Names in findings and recordings can be written by an attacker, to be read by an AI assistant."""
+
 from __future__ import annotations
 
 import json

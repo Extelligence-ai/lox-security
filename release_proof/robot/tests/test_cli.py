@@ -1,14 +1,13 @@
 import json
 
 import pytest
-from testkit import container
-
 from lox_release_proof import bagel, cli
 from lox_release_proof.content import ContainerPath
 
 
 def test_init_verify_accept_and_findings(tmp_path, owner, bundle, files, artifacts, capsys, monkeypatch):
     from testkit import NOW
+
     monkeypatch.setattr(cli, "_now", lambda: NOW)
     root = tmp_path / "1.root.json"
     root.write_bytes(owner.root)
@@ -27,9 +26,9 @@ def test_init_verify_accept_and_findings(tmp_path, owner, bundle, files, artifac
 
 def test_manifest_only_says_so(tmp_path, robot, owner, bundle, files, capsys, monkeypatch):
     from testkit import NOW
+
     monkeypatch.setattr(cli, "_now", lambda: NOW)
-    assert cli.main(["verify", str(bundle(owner.release(files))), "--state", str(robot.path),
-                     "--manifest-only"]) == 0
+    assert cli.main(["verify", str(bundle(owner.release(files))), "--state", str(robot.path), "--manifest-only"]) == 0
     assert "files and images were not checked" in capsys.readouterr().out
 
 
@@ -49,5 +48,6 @@ def test_bagel_without_active_application(tmp_path):
 
 def test_robot_package_has_no_signing_code():
     from pathlib import Path
+
     source = "".join(p.read_text() for p in Path(cli.__file__).parent.glob("*.py"))
     assert "Signer" not in source and ".sign(" not in source and "private" not in source.lower()

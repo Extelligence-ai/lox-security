@@ -1,4 +1,5 @@
 """Alerts against a stand-in server on this machine only. Nothing here posts to a real address."""
+
 import http.server
 import json
 import shutil
@@ -9,14 +10,18 @@ import threading
 import time
 
 import pytest
-
 from lox_command_watch.alerts import Alerts, from_env
-
 from test_engine import warm
 
 SECRET = "T0SECRET"
-FINDING = {"kind": "finding", "event": "opened", "finding_id": "f1", "robot": "r1", "time_unix": 1000.0,
-           "message": "r1: unapproved publisher /<!channel>&x can command /cmd_vel; no motion yet"}
+FINDING = {
+    "kind": "finding",
+    "event": "opened",
+    "finding_id": "f1",
+    "robot": "r1",
+    "time_unix": 1000.0,
+    "message": "r1: unapproved publisher /<!channel>&x can command /cmd_vel; no motion yet",
+}
 
 
 class Server:
@@ -70,14 +75,25 @@ def test_off_until_configured():
 def test_sends_only_opened_and_motion_findings_exactly():
     s = Server(200)
     a = make(s.url)
-    for event in (FINDING, {**FINDING, "event": "motion"}, {**FINDING, "event": "closed"},
-                  {"kind": "health", "state": "blind"}, {"kind": "note"}):
+    for event in (
+        FINDING,
+        {**FINDING, "event": "motion"},
+        {**FINDING, "event": "closed"},
+        {"kind": "health", "state": "blind"},
+        {"kind": "note"},
+    ):
         a.offer(event)
     assert a.close(10) == 0
     assert [body.pop("schema") for _, _, body in s.got] == ["lox.command_watch.v1"] * 2
     assert [body for _, _, body in s.got] == [FINDING, {**FINDING, "event": "motion"}]
     assert {k.lower() for k in s.got[0][1]} == {
-        "host", "accept-encoding", "content-type", "content-length", "user-agent", "connection"}
+        "host",
+        "accept-encoding",
+        "content-type",
+        "content-length",
+        "user-agent",
+        "connection",
+    }
     assert a.status() == {"state": "working", "delivered": 2, "undelivered": 0, "waiting": 0}
 
 
@@ -106,8 +122,13 @@ def test_slack_text_cannot_be_used_to_page_a_channel():
     a.offer({**FINDING, "event": "motion"})
     a.offer(FINDING)
     a.close(10)
-    assert [b for _, _, b in s.got] == [{"mrkdwn": False, "text": "r1: unapproved publisher /&lt;!channel&gt;&amp;x can "
-                                         "command /cmd_vel; no motion yet (1970-01-01 00:16:40 UTC)"}]
+    assert [b for _, _, b in s.got] == [
+        {
+            "mrkdwn": False,
+            "text": "r1: unapproved publisher /&lt;!channel&gt;&amp;x can "
+            "command /cmd_vel; no motion yet (1970-01-01 00:16:40 UTC)",
+        }
+    ]
 
 
 def test_slack_address_is_recognised():
@@ -182,10 +203,21 @@ def test_a_lookup_that_hangs_is_visible(monkeypatch):
     assert "no answer" in a.problem()
 
 
-@pytest.mark.parametrize("url", [
-    f"http://example.com/{SECRET}", f"http://localhost.example.com/{SECRET}", f"ftp://localhost/{SECRET}",
-    f"https:///{SECRET}", f"https://u:{SECRET}@localhost/", f"https://localhost:{SECRET}/", f"https://[{SECRET}/",
-    f"https://localhost/a b{SECRET}", f"https://localhost/{SECRET}\nX: y", SECRET])
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://example.com/{SECRET}",
+        f"http://localhost.example.com/{SECRET}",
+        f"ftp://localhost/{SECRET}",
+        f"https:///{SECRET}",
+        f"https://u:{SECRET}@localhost/",
+        f"https://localhost:{SECRET}/",
+        f"https://[{SECRET}/",
+        f"https://localhost/a b{SECRET}",
+        f"https://localhost/{SECRET}\nX: y",
+        SECRET,
+    ],
+)
 def test_bad_addresses_are_refused_visibly_without_repeating_them(url):
     a = from_env({"LOX_ALERT_URL": url})
     a.offer(FINDING)
@@ -202,10 +234,13 @@ def test_address_file(tmp_path):
     a.close(10)
     assert s.got[0][0] == f"/hook/{SECRET}"
     f.write_text("")
-    for env in ({"LOX_ALERT_URL_FILE": str(f)}, {"LOX_ALERT_URL_FILE": s.url},  # an address put there by mistake
-                {"LOX_ALERT_URL_FILE": str(f), "LOX_ALERT_URL": s.url},
-                {"LOX_ALERT_URL": s.url, "LOX_ALERT_EVENTS": "opend"},
-                {"LOX_ALERT_URL": s.url, "LOX_ALERT_FORMAT": "x"}):
+    for env in (
+        {"LOX_ALERT_URL_FILE": str(f)},
+        {"LOX_ALERT_URL_FILE": s.url},  # an address put there by mistake
+        {"LOX_ALERT_URL_FILE": str(f), "LOX_ALERT_URL": s.url},
+        {"LOX_ALERT_URL": s.url, "LOX_ALERT_EVENTS": "opend"},
+        {"LOX_ALERT_URL": s.url, "LOX_ALERT_FORMAT": "x"},
+    ):
         a = from_env(env)
         assert "set up wrong" in a.problem() and SECRET not in a.problem()
 
@@ -227,9 +262,28 @@ def test_errors_never_contain_the_address(capfd):
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl to make a certificate")
 def test_https_certificate_is_checked(tmp_path, monkeypatch):
     cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
-                    "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
-                   check=True, capture_output=True)
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     s = Server(200, context=context)
@@ -244,5 +298,3 @@ def test_https_certificate_is_checked(tmp_path, monkeypatch):
     a.offer(FINDING)
     a.close(10)
     assert (len(s.got), a.problem()) == (1, None)
-
-

@@ -17,7 +17,7 @@ from tuf.api.exceptions import RepositoryError
 from tuf.api.metadata import Metadata, Root, TargetFile, Targets
 from tuf.api.serialization.json import JSONSerializer
 
-PASSPHRASE = "LOX_KEY_PASSPHRASE"
+PASSPHRASE = "LOX_KEY_PASSPHRASE"  # noqa: S105 -- the name of a setting, not a secret
 PRETTY = JSONSerializer(compact=False)
 
 
@@ -61,8 +61,11 @@ def _sign(metadata: Metadata, keys: list) -> None:
 def keygen(args) -> None:
     signer = CryptoSigner.generate_ed25519()
     key = serialization.load_pem_private_key(signer.private_bytes, None)
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.BestAvailableEncryption(_passphrase(args.name, confirm=True)))
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(_passphrase(args.name, confirm=True)),
+    )
     _create(Path(args.name + ".pem"), pem, 0o600)
     public = {"keyid": signer.public_key.keyid, **signer.public_key.to_dict()}
     _create(Path(args.name + ".pub.json"), json.dumps(public, indent=1).encode(), 0o644)
@@ -72,8 +75,10 @@ def keygen(args) -> None:
 def root(args) -> None:
     old = Metadata.from_bytes(args.previous.read_bytes()).signed if args.previous else None
     new = Root(version=old.version + 1 if old else 1, expires=_expiry(args.expires_days))
-    for role, paths, threshold in (("root", args.root_key, args.root_threshold),
-                                   ("targets", args.release_key, args.release_threshold)):
+    for role, paths, threshold in (
+        ("root", args.root_key, args.root_threshold),
+        ("targets", args.release_key, args.release_threshold),
+    ):
         if paths:
             keys = [_public(path) for path in paths]
         elif old:
@@ -122,15 +127,24 @@ def release(args) -> None:
                 raise ValueError(f"{path} is a link or special file; use regular files only")
             targets[path] = TargetFile(size, {"sha256": sha}, path)
     lox = {
-        "schema": contract.SCHEMA, "release_id": args.id, "version": args.version,
+        "schema": contract.SCHEMA,
+        "release_id": args.id,
+        "version": args.version,
         "created": datetime.now(timezone.utc).strftime(contract.TIME),
-        "robots": args.robot, "fleets": args.fleet,
+        "robots": args.robot,
+        "fleets": args.fleet,
         "containers": _add_commands([_container(value) for value in args.container], args.container_command),
     }
     if args.source_digest:
         lox["source_digest"] = args.source_digest
-    metadata = Metadata(Targets(version=args.sequence, expires=_expiry(args.expires_days), targets=targets,
-                                unrecognized_fields={contract.FIELD: lox}))
+    metadata = Metadata(
+        Targets(
+            version=args.sequence,
+            expires=_expiry(args.expires_days),
+            targets=targets,
+            unrecognized_fields={contract.FIELD: lox},
+        )
+    )
     contract.parse(metadata)  # The same strict rules the robot applies.
     _sign(metadata, args.sign)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -147,7 +161,8 @@ def sign(args) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="lox-sign", description=__doc__, epilog=f"The passphrase is asked for, or read from {PASSPHRASE}.")
+        prog="lox-sign", description=__doc__, epilog=f"The passphrase is asked for, or read from {PASSPHRASE}."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     sub = commands.add_parser("keygen", help="create an encrypted Ed25519 key")
@@ -170,8 +185,13 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--robot", action="append", default=[])
     new.add_argument("--fleet", action="append", default=[])
     new.add_argument("--container", action="append", default=[], metavar="NAME=IMAGE@sha256:...")
-    new.add_argument("--container-command", action="append", default=[], metavar='NAME=["program","arg"]',
-                     help="approved start command, entrypoint and arguments, when it is not the image's own")
+    new.add_argument(
+        "--container-command",
+        action="append",
+        default=[],
+        metavar='NAME=["program","arg"]',
+        help="approved start command, entrypoint and arguments, when it is not the image's own",
+    )
     new.add_argument("--files", type=Path, help="directory holding exactly the approved files")
     new.add_argument("--expires-days", type=int, default=90)
     new.add_argument("--source-digest", help="digest of the approval record this came from")

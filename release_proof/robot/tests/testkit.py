@@ -5,10 +5,9 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from lox_release_proof import store
 from securesystemslib.signer import CryptoSigner
 from tuf.api.metadata import Metadata, Root, TargetFile, Targets
-
-from lox_release_proof import store
 
 NOW = datetime(2030, 6, 1, 12, tzinfo=timezone.utc)
 IMAGE_A = "registry.example/robot/app@sha256:" + "a" * 64
@@ -32,19 +31,33 @@ class Owner:
             md.sign(signer, append=True)
         return md.to_bytes()
 
-    def release(self, files, sequence=1, robots=("r1",), fleets=(), containers=(), keys=None,
-                created=NOW - timedelta(days=1), expires=NOW + timedelta(days=30), **extra):
+    def release(
+        self,
+        files,
+        sequence=1,
+        robots=("r1",),
+        fleets=(),
+        containers=(),
+        keys=None,
+        created=NOW - timedelta(days=1),
+        expires=NOW + timedelta(days=30),
+        **extra,
+    ):
         targets = {
             path: TargetFile(len(data), {"sha256": hashlib.sha256(data).hexdigest()}, path)
             for path, data in files.items()
         }
         lox = {
-            "schema": "lox.release.v1", "release_id": f"rel-{sequence}", "version": f"1.{sequence}",
+            "schema": "lox.release.v1",
+            "release_id": f"rel-{sequence}",
+            "version": f"1.{sequence}",
             "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "robots": list(robots), "fleets": list(fleets), "containers": list(containers), **extra,
+            "robots": list(robots),
+            "fleets": list(fleets),
+            "containers": list(containers),
+            **extra,
         }
-        md = Metadata(Targets(version=sequence, expires=expires, targets=targets,
-                              unrecognized_fields={"x-lox": lox}))
+        md = Metadata(Targets(version=sequence, expires=expires, targets=targets, unrecognized_fields={"x-lox": lox}))
         for key in keys or [self.key]:
             md.sign(key, append=True)
         return md.to_bytes()
@@ -68,8 +81,14 @@ class FakeEngine:
 
 
 def container(name="app", image=IMAGE_A, command=("/app",), image_command=("/app",), labels=None):
-    return {"name": name, "digests": [image.split("@")[1]], "image": image,
-            "command": list(command), "image_command": list(image_command), "labels": labels or {}}
+    return {
+        "name": name,
+        "digests": [image.split("@")[1]],
+        "image": image,
+        "command": list(command),
+        "image_command": list(image_command),
+        "labels": labels or {},
+    }
 
 
 @pytest.fixture
@@ -107,4 +126,5 @@ def bundle(tmp_path):
         for raw in roots:
             (path / f"{json.loads(raw)['signed']['version']}.root.json").write_bytes(raw)
         return path
+
     return write

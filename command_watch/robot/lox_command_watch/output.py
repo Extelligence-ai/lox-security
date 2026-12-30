@@ -1,4 +1,5 @@
 """Where results go: events.jsonl, status.json and a publish callback. And the outside check."""
+
 from __future__ import annotations
 
 import json

@@ -1,4 +1,5 @@
 """lox-bagel: Bagel's own MCP server with the read-only Lox tools added. This machine only."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,11 +21,18 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lox-bagel", description=__doc__)
     parser.add_argument("--lox-dir", required=True, type=_folder, help="folder Lox writes its findings to")
     parser.add_argument("--recordings", type=_folder, help="folder with .mcap recordings")
-    parser.add_argument("--transport", choices=["stdio", "both", "sse", "streamable-http"], default="stdio",
-                        help="default: stdio, for assistants that start the server themselves")
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "both", "sse", "streamable-http"],
+        default="stdio",
+        help="default: stdio, for assistants that start the server themselves",
+    )
     parser.add_argument("--port", type=int, default=8000, help=f"HTTP port on {LOOPBACK}, when not using stdio")
-    parser.add_argument("--check", action="store_true",
-                        help="load everything, say what is in the folders, and exit; makes the next start faster")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="load everything, say what is in the folders, and exit; makes the next start faster",
+    )
     return parser
 
 
@@ -35,6 +43,7 @@ def main(argv=None) -> None:
     os.environ["MCP_SERVER_HOST"] = LOOPBACK
     try:
         from bagel_mcp import server as bagel
+
         server, run = bagel.server, bagel.main
     except (ImportError, AttributeError) as error:
         sys.exit(f"lox-bagel: this version of Bagel is not supported ({type(error).__name__})")

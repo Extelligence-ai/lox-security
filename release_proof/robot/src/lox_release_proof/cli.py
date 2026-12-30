@@ -96,8 +96,15 @@ def main(argv=None) -> int:
             files = bagel.active_model(args.bagel_state)
         started = time.monotonic()
         if args.command == "verify":
-            result = verify(robot, args.bundle, files, manifest_only=args.manifest_only,
-                            accept=args.accept, candidate=args.candidate, now=_now())
+            result = verify(
+                robot,
+                args.bundle,
+                files,
+                manifest_only=args.manifest_only,
+                accept=args.accept,
+                candidate=args.candidate,
+                now=_now(),
+            )
         else:
             result = check(robot, files, now=_now())
         manifest_only = args.command == "verify" and args.manifest_only

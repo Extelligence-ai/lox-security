@@ -2,6 +2,7 @@
 
 rogue.py NAME SECONDS prints one JSON line with when it appeared and when it first sent a command.
 """
+
 import json
 import sys
 import time
@@ -23,7 +24,11 @@ msg.linear.x = 0.3
 while time.time() - first < seconds:
     pub.publish(msg)
     time.sleep(0.05)
-print(json.dumps({"name": name, "appeared": appeared, "reached_robot": reached, "first_command": first,
-                  "left": time.time()}), flush=True)
+print(
+    json.dumps(
+        {"name": name, "appeared": appeared, "reached_robot": reached, "first_command": first, "left": time.time()}
+    ),
+    flush=True,
+)
 node.destroy_node()
 rclpy.shutdown()

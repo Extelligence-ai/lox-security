@@ -1,24 +1,31 @@
 import json
 
 import pytest
-
 from lox_command_watch.engine import Endpoint
 from lox_command_watch.who import Gather, classify, render
 
 TWIST = "geometry_msgs/msg/Twist"
 
 
-@pytest.mark.parametrize("topic, kind, match", [
-    ("/cmd_vel", TWIST, "type_and_name"), ("/robot1/cmd_vel_nav", "geometry_msgs/msg/TwistStamped", "type_and_name"),
-    ("/arm/joint_trajectory", "trajectory_msgs/msg/JointTrajectory", "type_and_name"),
-    ("/drive", "ackermann_msgs/msg/AckermannDriveStamped", "type_and_name"),
-    ("/wheel_speed", TWIST, "type_only"), ("/cmd_vel", "my_msgs/msg/Go", "name_only"),
-    ("/arm_controller/commands", "std_msgs/msg/Float64MultiArray", "name_only"),
-    ("/goal_pose", "geometry_msgs/msg/PoseStamped", "name_only"), ("/joy", "sensor_msgs/msg/Joy", "name_only"),
-    ("/odom", "nav_msgs/msg/Odometry", None), ("/scan", "sensor_msgs/msg/LaserScan", None),
-    ("/rosout", "rcl_interfaces/msg/Log", None), ("/lox/command_watch", "std_msgs/msg/String", None),
-    ("/overdrive_recommended", "std_msgs/msg/Bool", None),
-])
+@pytest.mark.parametrize(
+    "topic, kind, match",
+    [
+        ("/cmd_vel", TWIST, "type_and_name"),
+        ("/robot1/cmd_vel_nav", "geometry_msgs/msg/TwistStamped", "type_and_name"),
+        ("/arm/joint_trajectory", "trajectory_msgs/msg/JointTrajectory", "type_and_name"),
+        ("/drive", "ackermann_msgs/msg/AckermannDriveStamped", "type_and_name"),
+        ("/wheel_speed", TWIST, "type_only"),
+        ("/cmd_vel", "my_msgs/msg/Go", "name_only"),
+        ("/arm_controller/commands", "std_msgs/msg/Float64MultiArray", "name_only"),
+        ("/goal_pose", "geometry_msgs/msg/PoseStamped", "name_only"),
+        ("/joy", "sensor_msgs/msg/Joy", "name_only"),
+        ("/odom", "nav_msgs/msg/Odometry", None),
+        ("/scan", "sensor_msgs/msg/LaserScan", None),
+        ("/rosout", "rcl_interfaces/msg/Log", None),
+        ("/lox/command_watch", "std_msgs/msg/String", None),
+        ("/overdrive_recommended", "std_msgs/msg/Bool", None),
+    ],
+)
 def test_classify(topic, kind, match):
     assert classify(topic, [kind]) == match
 

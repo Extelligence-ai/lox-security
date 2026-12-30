@@ -41,11 +41,14 @@ def main():
         if args.command == "watch":
             policy = load_policy(args.policy)
             from .node import watch
+
             return watch(policy, args.dir)
         if args.command == "who":
             from .node import who
+
             return who(args)
         from .node import learn
+
         return learn(args)
     except PolicyError as exc:
         print(f"NOT WATCHING: {exc}", file=sys.stderr)
