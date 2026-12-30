@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 import time
 
@@ -11,6 +12,21 @@ def _seconds(text):
     if not 0 < value <= 600:
         raise ValueError
     return value
+
+
+def _ros_side():
+    """node.py, the only part that needs ROS 2. Imported late, so that `check` and --help work without it."""
+    try:
+        from . import node
+    except ImportError as exc:
+        distro = os.environ.get("ROS_DISTRO") or "jazzy"
+        raise PolicyError(
+            f"cannot load ROS 2's Python packages ({exc}).\n"
+            f"  In this shell, first run: source /opt/ros/{distro}/setup.bash   (with your ROS 2 release)\n"
+            f"  If that does not help: sudo apt install ros-{distro}-rclpy ros-{distro}-nav-msgs ros-{distro}-std-msgs\n"
+            "  In a virtual environment: make it with python3 -m venv --system-site-packages, using ROS 2's own Python."
+        ) from exc
+    return node
 
 
 def main():
@@ -40,16 +56,10 @@ def main():
     try:
         if args.command == "watch":
             policy = load_policy(args.policy)
-            from .node import watch
-
-            return watch(policy, args.dir)
+            return _ros_side().watch(policy, args.dir)
         if args.command == "who":
-            from .node import who
-
-            return who(args)
-        from .node import learn
-
-        return learn(args)
+            return _ros_side().who(args)
+        return _ros_side().learn(args)
     except PolicyError as exc:
         print(f"NOT WATCHING: {exc}", file=sys.stderr)
         return 2
