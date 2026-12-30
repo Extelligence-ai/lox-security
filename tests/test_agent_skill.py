@@ -203,12 +203,13 @@ def test_terms_and_privacy_pages_exist_and_are_linked():
 
 
 def test_icon_fits_both_directories():
+    # OpenAI's portal refuses more than 1,024 pixels or 1 MiB for the logo. Its documentation says 4,096 and 5 MiB.
     codex = load("plugin/.codex-plugin/plugin.json")["interface"]
     for path in {load("plugin/.claude-plugin/plugin.json")["icon"], codex["logo"], codex["composerIcon"]}:
         data = (PLUGIN / path).read_bytes()
-        assert data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 5 * 1024 * 1024
+        assert data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) <= 1024 * 1024
         width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-        assert width == height and 48 <= width <= 4096
+        assert width == height and 48 <= width <= 1024
 
 
 def test_codex_zip_is_what_openai_asks_for(tmp_path):
