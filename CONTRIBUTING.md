@@ -68,7 +68,7 @@ scripts/check_tree.sh
 |---|---|
 | `quality-gate` | Passes only if all tests, demos and package builds in `ci.yaml` pass |
 | `ruff` | Lint and format of the Python code |
-| `workflows` | actionlint, and `scripts/check_tree.sh`: no keys, no paths of somebody's home folder, licence copies the same |
+| `workflows` | actionlint, and `scripts/check_tree.sh`: no keys, no paths of a Mac's home folder, licence copies the same |
 | `pip-audit` | Fails if the change adds a dependency version with a published security advisory |
 
 ## Releases (maintainers)
