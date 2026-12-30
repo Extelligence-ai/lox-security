@@ -190,6 +190,15 @@ def test_manifests_agree():
         assert (source if isinstance(source, str) else source["path"]) == "./plugin"
 
 
+def test_icon_fits_both_directories():
+    codex = load("plugin/.codex-plugin/plugin.json")["interface"]
+    for path in {load("plugin/.claude-plugin/plugin.json")["icon"], codex["logo"], codex["composerIcon"]}:
+        data = (PLUGIN / path).read_bytes()
+        assert data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 5 * 1024 * 1024
+        width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        assert width == height and 48 <= width <= 4096
+
+
 def test_codex_zip_is_what_openai_asks_for(tmp_path):
     spec = importlib.util.spec_from_file_location("build_codex_zip", ROOT / "scripts/build_codex_zip.py")
     script = importlib.util.module_from_spec(spec)
