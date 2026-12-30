@@ -4,6 +4,8 @@ Ask an AI assistant "who moved this robot?", "what did the robot do around that 
 approved software?". The answers come from what Lox recorded on the robot and from your recordings, read through
 [Bagel](https://github.com/Extelligence-ai/bagel).
 
+**Lox is in beta:** the version is 0.x, and the format of the findings and of the policy file may still change; see [LIMITS.md](https://github.com/Extelligence-ai/lox-security/blob/main/LIMITS.md).
+
 Lox works without Bagel or this add-on. The add-on starts Bagel's own server with five read-only Lox tools added.
 Bagel itself is not changed. Why it is built this way: [DESIGN.md](https://github.com/Extelligence-ai/lox-security/blob/main/bagel_addon/addon/DESIGN.md).
 

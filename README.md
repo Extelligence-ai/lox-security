@@ -2,6 +2,8 @@
 
 Security for robots that run ROS 2 and containers. Lox watches and reports; it never blocks, stops or commands a robot.
 
+**Lox is in beta:** the version is 0.x, and the format of the findings and of the policy file may still change; see [LIMITS.md](https://github.com/Extelligence-ai/lox-security/blob/main/LIMITS.md).
+
 | Part | What it does |
 |---|---|
 | [Command Watch](https://github.com/Extelligence-ai/lox-security/blob/main/command_watch/robot/README.md) | Tells you who can command the robot, and whether it moved after someone unexpected appeared |
