@@ -5,7 +5,6 @@ import re
 
 import pytest
 from conftest import T0, lox_events, release_finding, write_check, write_lines, write_recording
-
 from lox_bagel import findings
 from lox_bagel.text import NOTE, ago, mark
 from lox_bagel.tools import Answers

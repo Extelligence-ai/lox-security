@@ -151,7 +151,7 @@ class Docker:
 
     def _images(self, ids: list) -> dict:
         try:
-            return dict(zip(ids, json.loads(self._run("image", "inspect", *ids))))
+            return dict(zip(ids, json.loads(self._run("image", "inspect", *ids)), strict=False))
         except RuntimeError:
             if len(ids) == 1:
                 return {}  # Image record deleted: nothing proves what this is, so it cannot match.

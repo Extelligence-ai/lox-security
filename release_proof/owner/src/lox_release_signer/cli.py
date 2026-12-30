@@ -17,7 +17,7 @@ from tuf.api.exceptions import RepositoryError
 from tuf.api.metadata import Metadata, Root, TargetFile, Targets
 from tuf.api.serialization.json import JSONSerializer
 
-PASSPHRASE = "LOX_KEY_PASSPHRASE"
+PASSPHRASE = "LOX_KEY_PASSPHRASE"  # noqa: S105 -- the name of a setting, not a secret
 PRETTY = JSONSerializer(compact=False)
 
 

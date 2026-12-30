@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from lox_command_watch.engine import Endpoint
 from lox_command_watch.who import Gather, classify, render
 

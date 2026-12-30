@@ -66,7 +66,7 @@ class Store:
     def transaction(self):
         """Load, let the caller change, then save. One process at a time."""
         try:
-            lock = open(self.path / "lock", "w")  # noqa: SIM115
+            lock = open(self.path / "lock", "w")
         except OSError as error:
             raise StateError(f"cannot lock {self.path}: {error}") from error
         with lock:

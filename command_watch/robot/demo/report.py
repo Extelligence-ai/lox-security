@@ -41,8 +41,10 @@ for run in sorted(p.name.split(".")[0] for p in root.glob("attacks*.actions.json
                 f
                 for f in opened
                 if f["publisher"]["node"] == a["name"]
-                or f["rule"] == "unidentified_publisher"
-                and a["appeared"] - 0.1 <= f["first_seen_unix"] <= a["left"] + 0.5
+                or (
+                    f["rule"] == "unidentified_publisher"
+                    and a["appeared"] - 0.1 <= f["first_seen_unix"] <= a["left"] + 0.5
+                )
             ),
             None,
         )

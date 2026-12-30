@@ -1,8 +1,6 @@
 import json
 
 import pytest
-from testkit import container
-
 from lox_release_proof import bagel, cli
 from lox_release_proof.content import ContainerPath
 

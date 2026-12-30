@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -136,7 +137,7 @@ def movement(rows, moment):
     before = [r for r in rows if r[0] < moment]
 
     def distance(some):
-        steps = [math.hypot(b[3] - a[3], b[4] - a[4]) for a, b in zip(some, some[1:])]
+        steps = [math.hypot(b[3] - a[3], b[4] - a[4]) for a, b in itertools.pairwise(some)]
         return round(sum(s for s in steps if math.isfinite(s)), 2)
 
     return {

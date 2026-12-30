@@ -62,7 +62,7 @@ def _address(env):
 def _parse(address):
     try:
         url = urlsplit(address)
-        url.port  # raises if it is not a number
+        url.port  # noqa: B018 -- raises if it is not a number
         ok = re.fullmatch(r"[!-~]+", address) and url.scheme in ("http", "https") and url.hostname
     except ValueError:
         ok = False

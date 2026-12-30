@@ -5,10 +5,9 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from lox_release_proof import store
 from securesystemslib.signer import CryptoSigner
 from tuf.api.metadata import Metadata, Root, TargetFile, Targets
-
-from lox_release_proof import store
 
 NOW = datetime(2030, 6, 1, 12, tzinfo=timezone.utc)
 IMAGE_A = "registry.example/robot/app@sha256:" + "a" * 64

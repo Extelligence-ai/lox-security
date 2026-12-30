@@ -1,6 +1,5 @@
 import pytest
 import yaml
-
 from lox_command_watch.policy import PolicyError, load_policy, parse_policy, propose
 
 GOOD = {

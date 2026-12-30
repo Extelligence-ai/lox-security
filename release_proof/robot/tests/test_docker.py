@@ -11,10 +11,9 @@ import subprocess
 import uuid
 
 import pytest
-from testkit import NOW
-
 from lox_release_proof.content import ContainerPath, Docker
 from lox_release_proof.verify import check, verify
+from testkit import NOW
 
 BASE = os.environ.get("LOX_TEST_IMAGE", "registry:2")
 TAG = "lox-test-" + uuid.uuid4().hex[:8]

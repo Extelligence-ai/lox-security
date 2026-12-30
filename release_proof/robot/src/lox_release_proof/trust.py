@@ -48,7 +48,7 @@ def roots(state: dict) -> list:
     """Load the trusted roots, rechecking every link in the stored chain."""
     try:
         chain = [from_state(raw) for raw in state["roots"]]
-        for old, new in zip(chain[:1] + chain, chain):
+        for old, new in zip(chain[:1] + chain, chain, strict=False):
             _check_root(old, new)
         return chain
     except Exception as error:

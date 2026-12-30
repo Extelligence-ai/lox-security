@@ -2,12 +2,11 @@ import json
 from datetime import timedelta
 
 import pytest
-from testkit import IMAGE_A, NOW, FakeEngine
-from securesystemslib.signer import CryptoSigner
-from tuf.api.metadata import Metadata
-
 from lox_release_proof import store
 from lox_release_proof.verify import verify
+from securesystemslib.signer import CryptoSigner
+from testkit import IMAGE_A, NOW, FakeEngine
+from tuf.api.metadata import Metadata
 
 
 def codes(result):

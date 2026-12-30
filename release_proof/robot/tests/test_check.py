@@ -2,10 +2,9 @@ import json
 from datetime import timedelta
 
 import pytest
-from testkit import IMAGE_A, IMAGE_B, NOW, FakeEngine, container
-from securesystemslib.signer import CryptoSigner
-
 from lox_release_proof.verify import check, verify
+from securesystemslib.signer import CryptoSigner
+from testkit import IMAGE_A, IMAGE_B, NOW, FakeEngine, container
 
 APP = {"name": "app", "image": IMAGE_A}
 

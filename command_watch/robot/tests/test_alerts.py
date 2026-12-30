@@ -10,9 +10,7 @@ import threading
 import time
 
 import pytest
-
 from lox_command_watch.alerts import Alerts, from_env
-
 from test_engine import warm
 
 SECRET = "T0SECRET"
