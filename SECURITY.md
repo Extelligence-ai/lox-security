@@ -7,7 +7,7 @@ Do not put details in a public issue. If that page does not work, open an issue 
 
 Please say which part and version, what an attacker needs, and how to reproduce it.
 
-There are no numbered releases yet: fixes land on `main`.
+Fixes land on `main` and go out in the next release.
 
 ## What counts
 

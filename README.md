@@ -13,11 +13,28 @@ The first two work on their own, on one robot, without any service or account. T
 
 ## Quick start
 
-Two packages: `lox-security` is the robot side (Command Watch and Release Proof), and `lox-bagel` is the add-on.
-**Neither is on PyPI yet**, nor in the ROS package index, so everything below runs from a copy of this repository. Install from
-these names only once this page says they are published. Lox has nothing to do with the PyPI package called `lox`.
+Two packages on PyPI: `lox-security` is the robot side (Command Watch and Release Proof), and `lox-bagel` is the add-on.
+Neither is in the ROS package index. Lox has nothing to do with the PyPI package called `lox`.
 
-**Who can move this robot right now?** Reads only; no setup. On the robot, or a Linux machine on its network, with Docker:
+**Install the robot side** on a robot with ROS 2 already installed:
+
+```bash
+python3 -m venv --system-site-packages ~/lox               # the option lets it find ROS 2's own Python packages
+~/lox/bin/pip install lox-security==0.1.0
+~/lox/bin/lox-command-watch who                            # in a shell where ROS 2 is sourced
+~/lox/bin/lox-verify --help
+```
+
+**Install the add-on** on the computer where your AI assistant runs, with [uv](https://docs.astral.sh/uv/). This prepares it and shows what
+it found; [its README](https://github.com/Extelligence-ai/lox-security/blob/main/bagel_addon/addon/README.md) has the line that connects it to the assistant:
+
+```bash
+uvx lox-bagel@0.1.0 --lox-dir /var/log/lox --check        # a copy of the robot's Lox folder; it may still be empty
+```
+
+Everything below runs from a copy of this repository.
+
+**Who can move this robot right now?** Reads only; installs nothing. On the robot, or a Linux machine on its network, with Docker:
 
 ```bash
 cd command_watch/robot
@@ -26,15 +43,7 @@ docker run --rm --network host -e ROS_DOMAIN_ID -v "$PWD":/lox:ro -w /lox ros:ja
 
 To keep watching, approve a list first: see [Command Watch](https://github.com/Extelligence-ai/lox-security/blob/main/command_watch/robot/README.md).
 
-**Install the robot side** from this folder, on a robot with ROS 2 already installed:
-
-```bash
-python3 -m venv --system-site-packages ~/lox && ~/lox/bin/pip install .     # the option lets it find ROS 2's own Python packages
-~/lox/bin/lox-command-watch who                                            # in a shell where ROS 2 is sourced
-~/lox/bin/lox-verify --help
-```
-
-`lox-sign`, which signs releases, is kept out of that package so that robots never hold signing code. Run it from this
+`lox-sign`, which signs releases, is kept out of the robot's package so that robots never hold signing code. Run it from this
 folder, on the owner's computer: `uv run lox-sign --help`.
 
 **No robot at hand?** These run a simulated one, on this machine only, and remove what they start:
@@ -45,7 +54,7 @@ command_watch/robot/demo/run.sh                                  # an unapproved
 (cd bagel_addon/addon && uv run python demo/demo.py)             # an assistant's questions, answered through Bagel
 ```
 
-They need Docker with Compose and [uv](https://docs.astral.sh/uv/). The Release Proof demo also needs `docker pull registry:2`.
+They need Docker with Compose and uv. The Release Proof demo also needs `docker pull registry:2`.
 
 ## Tests
 

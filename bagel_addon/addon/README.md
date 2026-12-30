@@ -9,10 +9,10 @@ Bagel itself is not changed. Why it is built this way: [DESIGN.md](https://githu
 
 ## Install
 
-With [uv](https://docs.astral.sh/uv/) and Claude Code. Not published yet, so use the path to this folder:
+With [uv](https://docs.astral.sh/uv/) and Claude Code:
 
 ```bash
-claude mcp add lox -- uvx --from /path/to/lox/bagel_addon/addon lox-bagel --lox-dir /var/log/lox --recordings ~/recordings
+claude mcp add lox -- uvx lox-bagel@0.1.0 --lox-dir /var/log/lox --recordings ~/recordings
 ```
 
 That is the whole install. It includes Bagel, so remove a separate `bagel` entry (`claude mcp remove bagel`) to avoid
@@ -20,7 +20,7 @@ having its tools twice. The first start downloads and prepares Bagel, which can 
 Code waits. To avoid that, run this once first; it also shows what it found:
 
 ```bash
-uvx --from /path/to/lox/bagel_addon/addon lox-bagel --lox-dir /var/log/lox --recordings ~/recordings --check
+uvx lox-bagel@0.1.0 --lox-dir /var/log/lox --recordings ~/recordings --check
 ```
 
 Other assistants: use the same command and arguments in their MCP settings. Python 3.10 to 3.12.
