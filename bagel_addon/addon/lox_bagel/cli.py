@@ -48,13 +48,14 @@ def main(argv=None) -> None:
     except (ImportError, AttributeError) as error:
         sys.exit(f"lox-bagel: this version of Bagel is not supported ({type(error).__name__})")
     from .findings import FILES
-    from .recording import Recordings
+    from .recording import MAX_FILES, Recordings
     from .tools import register
 
     register(server, args.lox_dir, args.recordings)
     if args.check:
         there = [name for name in FILES if (args.lox_dir / name).is_file()]
-        count = len(Recordings(args.recordings).files()[0]) if args.recordings else 0
+        found, cut = Recordings(args.recordings).files() if args.recordings else ([], False)
+        count = f"more than {MAX_FILES}; only the first {MAX_FILES} are searched" if cut else len(found)
         print(f"Ready. Lox folder: {', '.join(there) or 'nothing from Lox yet'}. Recordings: {count}.")
         return
     run(["--transport", args.transport, "--host", LOOPBACK, "--port", str(args.port)])

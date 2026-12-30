@@ -91,6 +91,21 @@ def test_check_says_what_is_there(lox, recordings):
     assert done.stdout == "Ready. Lox folder: events.jsonl, status.json. Recordings: 1.\n"
 
 
+@pytest.mark.parametrize(
+    "extra, said",
+    [(0, "Recordings: 500."), (1, "Recordings: more than 500; only the first 500 are searched.")],
+)
+def test_check_says_when_the_count_was_cut(lox, recordings, extra, said, monkeypatch, capsys):
+    from lox_bagel import cli, tools
+
+    for i in range(499 + extra):  # and the one that is there already
+        (recordings / f"{i}.mcap").touch()
+    monkeypatch.setenv("MCP_SERVER_HOST", cli.LOOPBACK)  # main sets it; put it back afterwards
+    monkeypatch.setattr(tools, "register", lambda *_: None)  # Bagel's server object is shared by the whole test run
+    cli.main(["--lox-dir", str(lox), "--recordings", str(recordings), "--check"])
+    assert capsys.readouterr().out == f"Ready. Lox folder: events.jsonl, status.json. {said}\n"
+
+
 @pytest.mark.parametrize("args", [[], ["--lox-dir", "/does/not/exist"], ["--lox-dir", ".", "--host", "0.0.0.0"]])
 def test_wrong_usage(args):
     from lox_bagel.cli import _parser
