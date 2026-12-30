@@ -44,6 +44,10 @@ RULES = {
         "It uses an approved name, but it does not hold the ROS 2 security key the owner approved for that name. An ordinary "
         "restart keeps the key.",
     ),
+    "present_at_start": (
+        "a program using an approved name that was there before Lox",
+        "It uses an approved name, but it was already running when Lox started, although the robot's software should start after Lox.",
+    ),
 }
 LEFT = "a program that left before saying which one it is"
 WHY_LOW = (
@@ -58,6 +62,11 @@ LOW = {
         "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that "
         "took the name while the approved program was away, or the approved program itself, started again later than "
         "usual, with a new address or in another way.",
+    ),
+    "present_at_start": (
+        "a program using an approved name that was there before Lox",
+        "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that started "
+        "first, or the robot's own software, started before Lox by mistake.",
     ),
     "unapproved_origin": (
         "a program using an approved name whose origin could not be seen",
@@ -515,6 +524,8 @@ class Answers:
                     "program was moved there on purpose, restart Lox Command Watch so that it learns the new address.",
                     "unapproved_origin": "Compare where it ran, in the finding, with the owner's approved list. If the "
                     "program was moved or updated on purpose, its owner can change the list.",
+                    "present_at_start": "Check that the robot's own software is set up to start after Lox. If it is, find out "
+                    "what started this program.",
                     "unapproved_identity": "Find out which program holds the key named in the finding. If the owner gave the "
                     "program a new enclave on purpose, they can change the list. If not, treat that key as misused.",
                 }.get(f.rule, "Find out which machine it runs on: ordinary robot programs give a name.")

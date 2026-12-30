@@ -1,0 +1,2 @@
+#!/bin/sh
+exec ros-env /opt/lox/bin/python3 -m lox_release_proof.cli "$@"

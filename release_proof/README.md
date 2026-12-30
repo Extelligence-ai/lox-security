@@ -20,6 +20,11 @@ Needs `uv` and Docker with the `registry:2` image. Everything stays on this mach
     uv run pytest                   # Docker tests skip themselves if Docker is unavailable
     uv run python demo/bench.py 4   # time a 4 GiB model file
 
+## Command Watch's approved list
+
+Put the list into the release's files as `command-watch/approved.yaml`, and Command Watch can be told to accept only that one:
+[how](../command_watch/robot/README.md#signed-list).
+
 ## Containers started with their own command
 
 If a container is started with a command that is not the image's own (such as `command:` in a compose file), sign that

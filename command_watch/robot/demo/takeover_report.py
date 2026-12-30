@@ -39,6 +39,9 @@ for kind, where in (
     ("copy", "the real container: a second copy of the program, started by hand beside the first"),
     ("login", "a login shell: the real program, while its systemd unit is stopped"),
     ("beside", "a login shell: the real program, beside the systemd unit"),
+    ("impostor", "a program that started before Lox at boot"),
+    ("impostor_names", "the same, with only the name approved"),
+    ("away", "a program that came while the watcher was stopped, with only the name approved"),
     ("bridge", "another container on the same bridge"),
     ("fixed", "another container on the same bridge, only the real one's address approved"),
     ("freed", "a new container on the same bridge that may get the freed address"),
@@ -49,9 +52,9 @@ for kind, where in (
     ("twin", "the same machine, the real program run by the same user"),
 ):
     tried, reached, caught, other = 0, [], [], []
-    if not any(root.glob(f"{kind}*.actions.jsonl")):
+    if not any(root.glob(f"{kind}[0-9]*.actions.jsonl")) and not (root / f"{kind}.actions.jsonl").exists():
         continue
-    for path in sorted(root.glob(f"{kind}*.actions.jsonl")):
+    for path in sorted([*root.glob(f"{kind}[0-9]*.actions.jsonl"), *root.glob(f"{kind}.actions.jsonl")]):
         if not (root / path.name.replace("actions", "events")).exists():
             print(f"{path.name}: this run did not finish and is left out")
             continue
@@ -75,7 +78,7 @@ for kind, where in (
         print("  example:", caught[0][1]["message"])
     for f in other:
         print("  other:", f["message"])
-for kind in ("clean", "crash", "containers", "units"):
+for kind in ("clean", "crash", "containers", "units", "boots", "again"):
     if not (root / f"{kind}.actions.jsonl").exists():
         continue
     actions = read(root / f"{kind}.actions.jsonl")

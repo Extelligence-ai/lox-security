@@ -17,6 +17,7 @@ import queue
 import socket
 import struct
 import threading
+import time
 from dataclasses import dataclass, field
 
 from .process import NO_COMPOSE, NO_CONTAINER, owner
@@ -48,6 +49,7 @@ class Origin:
     container: str | None = None  # its name
     images: tuple | None = None
     compose: str | None = None  # project/service
+    started: int | None = None  # when, in the kernel's clock ticks
     pending: set = field(default_factory=set)  # sender addresses that are being looked up
     tries: int = 0
 
@@ -117,6 +119,7 @@ class Discovery:
 
     def __init__(self, domain, docker=None):
         self.programs, self.error, self.sock = {}, None, None
+        self.joined, self.next_join = set(), 0.0
         self.docker, self.waiting = docker, queue.Queue(MAX_WAITING)
         threading.Thread(target=self._work, daemon=True).start()
         try:
@@ -124,22 +127,30 @@ class Discovery:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.sock.bind((GROUP, port))
-            joined = 0
-            for index, _ in socket.if_nameindex():
-                try:
-                    member = struct.pack("4s4si", socket.inet_aton(GROUP), bytes(4), index)
-                    self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, member)
-                    joined += 1
-                except OSError:
-                    continue  # this interface cannot do multicast
-            if not joined:
-                self.error = "no network interface can receive multicast"
+            self._join()
             self.sock.setblocking(False)
         except (OSError, ValueError, OverflowError) as exc:
+            self.sock = None
             self.error = f"cannot listen for DDS announcements: {exc}"
+
+    def _join(self):
+        """On every interface, also on those that came up after us: at boot the network can be later."""
+        self.next_join = time.monotonic() + 5.0
+        now = {index for index, _ in socket.if_nameindex()}
+        self.joined &= now
+        for index in now - self.joined:
+            try:
+                member = struct.pack("4s4si", socket.inet_aton(GROUP), bytes(4), index)
+                self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, member)
+                self.joined.add(index)
+            except OSError:
+                continue  # this interface cannot do multicast, or not yet
+        self.error = None if self.joined else "no network interface can receive multicast"
 
     def look(self):
         """Take in what has arrived since the last look."""
+        if self.sock and time.monotonic() >= self.next_join:
+            self._join()
         for _ in range(0 if self.error else MAX_PACKETS):
             try:
                 packet, (address, port) = self.sock.recvfrom(65535)

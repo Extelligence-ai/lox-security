@@ -1,0 +1,13 @@
+# Takes the approved name before Lox and the robot's software are up. Not enabled unless demo/boot.sh says so.
+[Unit]
+DefaultDependencies=no
+After=local-fs.target
+Before=lox-command-watch.service nav.service
+
+[Service]
+WorkingDirectory=/lox
+ExecStart=/usr/local/bin/ros-env python3 demo/rogue.py collision_monitor 600
+Restart=always
+
+[Install]
+WantedBy=basic.target

@@ -58,3 +58,14 @@ def test_command_lines_are_written_here_but_not_sent(tmp_path):
     sent = []
     Output(tmp_path, sent.append, lambda: 1.0).emit({"kind": "finding", "local": {"command": "x --token s3cret"}})
     assert "s3cret" in (tmp_path / "events.jsonl").read_text() and "s3cret" not in sent[0] and "local" not in sent[0]
+
+
+def test_ready_needs_no_robot_but_a_live_watcher(tmp_path):
+    out = Output(tmp_path, publish=lambda s: None, now=lambda: 1000.0)
+    for state, ready, code in (("blind", True, 0), ("starting", False, 1)):
+        out.write_status({"kind": "status", "state": state, "reasons": [], "ready": ready})
+        assert check(tmp_path, 5, 1000.0, ready=True)[0] == code
+    assert check(tmp_path, 5, 1010.0, ready=True)[0] == 2
+    out.write_status({"kind": "status", "state": "failed", "reasons": ["the list is not signed"]})
+    assert check(tmp_path, 5, 1000.0, ready=True)[0] == 1
+    assert check(tmp_path, 5, 1000.0) == (2, "FAILED; the list is not signed")

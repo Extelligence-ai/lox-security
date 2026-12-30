@@ -118,10 +118,9 @@ def verify(
     return result
 
 
-def check(store: Store, artifacts, *, engine=None, now=None) -> Result:
-    """Compare what is running with the accepted release. Reports only."""
+def accepted(store: Store, now=None) -> Result:
+    """The release this robot accepted, and whether it can still be trusted. Looks at no file or container."""
     result = Result("running", now or datetime.now(timezone.utc))
-    engine = engine or content.Docker()
     try:
         config = store.config()
         result.robot_id = config["robot_id"]
@@ -137,13 +136,20 @@ def check(store: Store, artifacts, *, engine=None, now=None) -> Result:
         _judge(result, state, config, metadata)
     except StateError as error:
         result.add("state-invalid", str(error), "state")
-        return result
     except trust.Problem as problem:
         result.add_problem(problem)
+    return result
+
+
+def check(store: Store, artifacts, *, engine=None, now=None) -> Result:
+    """Compare what is running with the accepted release. Reports only."""
+    result = accepted(store, now)
+    engine = engine or content.Docker()
+    if result.release is None or any(f["code"] == "state-invalid" for f in result.findings):
         return result
     _files(result, artifacts)
     try:
-        running, result.skipped_containers = engine.containers(config.get("container_label"))
+        running, result.skipped_containers = engine.containers(store.config().get("container_label"))
         result.add_differences(content.compare_containers(running, result.release.containers))
     except RuntimeError as error:
         result.add("engine-unavailable", f"Could not check the containers: {error}", "containers")

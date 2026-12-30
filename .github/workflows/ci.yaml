@@ -29,6 +29,7 @@ jobs:
       - run: command_watch/robot/demo/run.sh
       - run: command_watch/robot/demo/alerts.sh
       - run: command_watch/robot/demo/secure.sh
+      - run: ROUNDS=1 command_watch/robot/demo/boot.sh /tmp/boot
 
   release-proof:
     runs-on: ubuntu-latest

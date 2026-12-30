@@ -25,6 +25,7 @@ To choose otherwise, set `FASTDDS_BUILTIN_TRANSPORTS` yourself, for example to `
 `check` only reads a file and does not use the network.
 
 `check` and `who` also say whether node names are unauthenticated (ROS 2 security off) or keys are proven.
+`check --ready` is for start order only: 0 as soon as the robot's software may start.
 `check` exits 0 watching, 1 starting or degraded, 2 blind, stopped, hung or never started. A killed
 watcher cannot report its own death, so run `check` from something else.
 
@@ -75,6 +76,7 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
 container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, `keys` for ROS 2 security, or `started` for containers and how a program was started); results are in [RESULTS.md](RESULTS.md).
 `demo/machine.sh OUTPUT_DIR` does the same with programs started by systemd.
+`demo/boot.sh OUTPUT_DIR` boots a robot computer with Lox and a signed list again and again.
 `demo/secure.sh` shows a robot with ROS 2 security and a real keystore, about a minute.
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
@@ -135,6 +137,45 @@ Looking up containers uses a part of Release Proof. `pip install lox-security` h
 
 **Start robot programs from systemd or compose,** not by hand: then a copy that somebody starts by hand looks different.
 
+## Signed list
+
+The list can be part of a release that the owner signs with `lox-sign` ([Release Proof](../../release_proof/README.md)). On the owner's computer, with
+the approved list at `FILES/command-watch/approved.yaml` beside the release's other files:
+
+```bash
+uv run lox-sign release --id nav-stack-7 --version 7.0 --sequence 7 --robot my-robot --files FILES --sign release.pem --out BUNDLE
+```
+
+On the robot, after copying both and `lox-verify init` ([first install](../../release_proof/robot/README.md)):
+
+```bash
+lox-verify verify BUNDLE --state /var/lib/lox-release --files /opt/robot/release --accept
+lox-command-watch watch --policy /opt/robot/release/command-watch/approved.yaml --signed-state /var/lib/lox-release --dir /var/log/lox/command-watch
+```
+
+`watch` then refuses any list but the signed one. To change it, sign and accept a new release, then restart the watcher.
+
+## Start at boot
+
+Start Lox before the robot's software and add `--starts-first`. Then a publisher that was there before Lox is reported.
+
+**systemd.** [lox-command-watch.service](systemd/lox-command-watch.service) expects `lox-security` in the environment `/opt/lox` and a signed list; edit it if yours are elsewhere,
+and drop `--signed-state` for an unsigned one.
+
+```bash
+sudo python3 -m venv --system-site-packages /opt/lox && sudo /opt/lox/bin/pip install ../..   # this repository; 0.1.0 on PyPI is too old for this
+sudo cp systemd/lox-command-watch.service /etc/systemd/system/
+sudo install -D systemd/after-lox.conf /etc/systemd/system/NAME.service.d/after-lox.conf    # for each unit of the robot that can send commands
+sudo systemctl daemon-reload && sudo systemctl enable lox-command-watch
+```
+
+`ROS_DOMAIN_ID` and other settings go in `/etc/lox/command-watch.env`. The unit runs as root with few of root's rights, and systemd restarts it if it hangs.
+
+**Containers.** [demo/first.yaml](demo/first.yaml): the watcher's health check is `check --ready`, and the robot's services have `depends_on` it with
+`condition: service_healthy`. With `restart: always`, Docker ignores that order when the computer boots; start compose from a systemd unit instead.
+
+If Lox cannot start, for example because the list is not the signed one, the robot's systemd units start anyway. With compose they do not.
+
 ## With ROS 2 security (SROS 2)
 
 When the robot runs with [ROS 2 security](https://docs.ros.org/en/jazzy/Concepts/Intermediate/About-Security.html), the watcher needs an
@@ -174,13 +215,15 @@ and a one-sentence `message`. `event` is `opened`, then `motion` if motion follo
 all three share a `finding_id`. "Motion followed" is about timing. It does not show who caused it.
 
 `confidence` is `high` or `low`. When it is `low`, the message starts with `LOW CONFIDENCE` and
-`low_confidence_reason` says why. There are three cases:
+`low_confidence_reason` says why. There are four cases:
 
 - `unidentified_publisher`: a publisher left before saying which node it is, while every approved one was present. It could
   be a stranger that left within about a second, or an approved node's replacement that died right after a crash. It gets
   no `motion` event because it has already left. If an approved publisher was away, it is only a `note`.
 - `replaced_publisher`: an approved name came back in an unusual way that a restart can also cause: with another address on
   the same container bridge, from another image, unit or parent process, with other arguments, more than `restart_window_s` after it was last seen, or without showing its address. From another machine or compose service, or as another program or user, it is `high`.
+- `present_at_start`: with `--starts-first`, a publisher with an approved name that was already there when the watcher started. Always `low`,
+  because the robot's own software may have started too early.
 - `unapproved_origin`: the list says where the node may run, but the watcher could not see it. When it saw a wrong value, it
   is `high`.
 
@@ -199,7 +242,7 @@ Findings from older versions have no `confidence`; read them as `high`. `check` 
 
 `events.jsonl` is not rotated; use logrotate.
 
-`status.json` also has `alerts`: `off`, `ready` (none sent yet), `working` or `failing`, with counts.
+`status.json` also has `list` (`approved_by`, `signed`, and the release it is from), `ready`, and `alerts`: `off`, `ready` (none sent yet), `working` or `failing`, with counts.
 
 ## Forwarding with Bagel
 

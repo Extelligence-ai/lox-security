@@ -1,8 +1,9 @@
 import argparse
+import contextlib
 import sys
 import time
 
-from .output import check
+from .output import Output, check
 from .policy import PolicyError, load_policy
 
 
@@ -13,12 +14,46 @@ def _seconds(text):
     return value
 
 
+def _watch(args):
+    signed = None
+    try:
+        if args.signed_state:
+            from .signed import load_signed
+
+            def reload():
+                return load_signed(args.policy, args.signed_state)
+
+            policy, *signed = reload()
+            signed.append(reload)
+        else:
+            policy = load_policy(args.policy)
+        from .node import watch
+
+        return watch(policy, args.dir, signed, args.starts_first)
+    except PolicyError as exc:
+        with contextlib.suppress(OSError):  # so that `check` can say why nobody is watching
+            out = Output(args.dir, lambda text: None, time.time)
+            before = (out.previous or {}).get("commanders", {})
+            out.write_status({"kind": "status", "state": "failed", "reasons": [str(exc)], "commanders": before})
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(prog="lox_command_watch", description="Who is commanding this robot? Detect only.")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("watch", help="report publishers that are not on the approved list")
     p.add_argument("--policy", required=True)
     p.add_argument("--dir", required=True, help="where events.jsonl and status.json go")
+    p.add_argument(
+        "--signed-state",
+        metavar="STATE",
+        help="accept the list only if it is in the release that this robot accepted; STATE is lox-verify's directory",
+    )
+    p.add_argument(
+        "--starts-first",
+        action="store_true",
+        help="the robot's software is started after this watcher: report publishers that were there before it",
+    )
     p = sub.add_parser("learn", help="propose an approved list for the owner to review")
     p.add_argument("--robot", required=True)
     p.add_argument("--topic", action="append", required=True, help="command topic; repeat for more")
@@ -28,21 +63,19 @@ def main():
     p = sub.add_parser("check", help="exit 0 only if a watcher is alive and can see the robot")
     p.add_argument("--dir", required=True)
     p.add_argument("--max-age", type=float, default=5.0)
+    p.add_argument("--ready", action="store_true", help="exit 0 once the robot's software may start; for start order")
     p = sub.add_parser("who", help="who can move this robot right now? Read-only, needs no approved list")
     p.add_argument("--json", action="store_true")
     p.add_argument("--seconds", type=_seconds, default=5.0, help="how long to listen; up to 3 times this if needed")
     args = parser.parse_args()
 
     if args.command == "check":
-        code, words = check(args.dir, args.max_age, time.time())
+        code, words = check(args.dir, args.max_age, time.time(), args.ready)
         print(words)
         return code
     try:
         if args.command == "watch":
-            policy = load_policy(args.policy)
-            from .node import watch
-
-            return watch(policy, args.dir)
+            return _watch(args)
         if args.command == "who":
             from .node import who
 

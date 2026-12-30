@@ -57,14 +57,18 @@ def _read(directory):
         return None
 
 
-def check(directory, max_age, now):
-    """(exit code, words): 0 watching, 1 degraded or starting, 2 blind, stopped, hung or never started."""
+def check(directory, max_age, now, ready=False):
+    """(exit code, words): 0 watching, 1 degraded or starting, 2 blind, stopped, hung or never started.
+
+    With ``ready``, 0 as soon as the watcher runs and has found what was there before it, also without a robot."""
     status = _read(directory)
     if status is None:
         return 2, "NOT WATCHING: no readable status"
     age, state = now - status["time_unix"], status.get("state")
     if not -1 <= age <= max_age:
         return 2, f"NOT WATCHING: last sign of life {age:.0f} s ago"
+    if ready:
+        return (0, "READY") if status.get("ready") else (1, "NOT READY")
     words = "; ".join([str(state).upper(), *status.get("reasons", [])])
     if status.get("names_note"):
         words += f"\nNote: {status['names_note']}"

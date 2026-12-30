@@ -126,6 +126,13 @@ def test_an_unapproved_identity_is_explained(lox, answers):
     assert any("holds the key named" in x for x in steps) and not any("plan for ROS 2 security" in x for x in steps)
 
 
+def test_a_program_that_was_there_before_lox_is_explained(lox, answers):
+    change = {"rule": "present_at_start", "confidence": "low"}
+    write_lines(lox / "events.jsonl", [e | change for e in lox_events()[0] if e["kind"] == "finding"])
+    assert "started before Lox by mistake" in answers.explain(finding_id(answers))["answer"]
+    assert any("start after Lox" in x for x in answers.next_steps(finding_id(answers))["steps"])
+
+
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
     write_lines(
