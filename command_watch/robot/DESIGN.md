@@ -20,6 +20,7 @@ and its log file are not controlled by the attacker. The approved list can be [s
 | An approved name from a machine, program or user that the owner did not approve, also if it was there first | `unapproved_origin`, if the list has an `origin` |
 | Another program or user taking an approved name on the watcher's own machine | `replaced_publisher` or `unapproved_origin`, if the watcher can see processes |
 | With ROS 2 security on: an approved name used with another key, or with none where the rules let that in | `unapproved_identity`, at once, if the list has an `identity` |
+| With ROS 2 security on: two running programs with the same key, also if one of them sends nothing | `shared_identity`, within about 5 to 13 s |
 | An approved name taken from another container on the same bridge, or after the name was away for more than a minute | `replaced_publisher` with **low confidence** |
 | The watcher seeing no robot, losing odometry, stopping or dying | health events, status file, `check` |
 
@@ -30,7 +31,7 @@ and its log file are not controlled by the attacker. The approved list can be [s
 | The same from somebody who can use Docker or is root, and copies the image, command and compose labels | These are what the watcher compares, and whoever controls Docker can write them |
 | A forged name that was there before the watcher started, if the list has no `origin` for it and Lox does not [start first](#signed-list-and-start-at-boot) | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops. It only writes a `note` that the publisher was already there |
 | A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
-| With ROS 2 security on: a program that has the approved node's own key, on the same machine, or shares its enclave | The key is the identity. From another machine `origin` or `replaced_publisher` still reports it |
+| With ROS 2 security on: a program with a copy of the approved node's own key, on the same machine, **while the real node is not running** | The key is the identity, and only one program holds it at that moment. From another machine `origin` or `replaced_publisher` still reports it |
 | Commands injected through an approved program | A web client of rosbridge, a bridge, or a topic upstream of the approved node looks like the approved node. Watch each topic in the chain |
 | A publisher that comes and goes before DDS discovery tells us, or between two polls (0.1 s) | Each program discovers the others separately, so a robot can obey a publisher we have not seen yet. See RESULTS.md |
 | A publisher that leaves before its node name arrives, while an approved publisher is away | Logged as a `note`, not a finding: an approved node shutting down looks the same, and alarming on it gave a false alarm in measurements |
@@ -250,9 +251,54 @@ commands; DDS then refuses if its key is used to send one.
 | Without a key, where the governance file lets such programs in | `unapproved_identity` |
 | With another enclave's valid key | `unapproved_identity`, on the same machine too |
 | With a copy of the approved key, from another machine | `unapproved_origin` or `replaced_publisher` |
-| With a copy of the approved key, on the same machine | **Not caught**, unless it is another program or user and the watcher can see processes |
+| With a copy of the approved key, while the real node runs | `shared_identity`, wherever it runs |
+| With a copy of the approved key, on the same machine, while the real node is stopped | **Not caught**, unless it is another program or user, or was started in another way, and the watcher can see processes |
 | By another node in the same enclave | **Not caught** by the key: give each program that commands the robot its own enclave |
 | By someone with the keystore's CA key | **Not caught** by the key: they can make a certificate for any enclave. Keep that key off the robot |
 
 We rely on the DDS vendors to check the ID against the certificate; we did not attack that check. 47 bits are enough against
 chance; making another certificate with the same bits also needs the CA to sign it.
+
+## Copied keys
+
+A copy of a key is as good as the key. Two things help: noticing that two programs use it, and making it hard to copy.
+
+**Two holders at once.** The endpoint ID shows which key a program holds, and every program has an ID of its own. So the watcher counts the programs on the graph for each
+key, whatever they do: nearly all are found through the internal topic `ros_discovery_info`, which every ROS 2 program publishes. If one announces itself with a key and is
+not there, all topics are read. An announcement alone never counts, because it can be made up without a key.
+
+| Question | Answer |
+|---|---|
+| Restart or two at once? | After a crash the old program stays listed until its lease ends (20 s), but it no longer announces itself. Two programs count only if each still announced itself `shared_key_s` (5 s) after the other had appeared. So a restart, a crash loop, or a new program that starts before the old one ends is quiet |
+| No announcements heard? | Both listed for `restart_grace_s` (30 s) counts instead |
+| One process that joins twice? | One holder, if the watcher can see processes. Else `learn` counts two, as `watch` will |
+| How many may hold a key? | `holders` in the list. More is `shared_identity`, high confidence. `learn` proposes the number it saw |
+| The list has no `holders` for an approved key, as in older lists? | The number of approved publishers with that key. More is low confidence, because owners do share enclaves |
+| A key that is not in the list at all? | A `note`, and `shared_keys` in `status.json` |
+| Keys not proven, because the governance file is weak? | Low confidence |
+
+- The finding cannot say which of them is the thief. It lists each with its node name, address and program, the newest last. `topic` is the command
+  topic for which the key is approved, or `null`.
+- The number in `holders` is a limit, so a thief is hidden while one of several allowed programs is down.
+- **What still passes:** using the key while the real program is not running, and for less than about 5 s at a time. The other checks on names, addresses and
+  programs still apply. The watcher counts itself, so a second program with its key is in the note above.
+
+**Who can read the key files.** `check --keystore DIR` looks at names and permissions, and never opens a private key. It warns about keys that other users can read (the
+permissions of the folders above count), the key that signs all others lying on the robot, a PIN written into `key.p11`, and keys in ordinary files. The
+watcher does the same for its own keystore. It does not know access control lists, and in a container it sees only the folders inside.
+
+`ros2 security create_keystore` and `create_enclave` leave **every private key readable by all users** of the computer (Jazzy, usual umask 022), including the one that signs all others.
+
+**Keys that cannot be copied.** With PKCS#11 the key stays in a TPM or another module, and DDS asks the module to sign. How to set it up is in the
+[README](README.md#keeping-keys-safe). What is known, and how:
+
+| | Fast DDS 2.14.8 | Cyclone DDS 0.10.5 |
+|---|---|---|
+| Key in SoftHSM, a module in software | **Tried:** works | **Tried:** ROS 2 does not start the node ("could not find all security files") |
+| Key in a TPM | **Tried with a simulated TPM only:** works | not possible, same reason |
+| `key.p11` and `key.pem` both there | **Tried:** uses `key.p11` | **Tried:** uses `key.pem` |
+| What the documentation says | [PKCS#11 addresses](https://fast-dds.docs.eprosima.com/en/latest/fastdds/security/pkcs11_support/pkcs11_support.html) for the private key, through OpenSSL's libp11 engine | [`file:` and `data:`](https://github.com/eclipse-cyclonedds/cyclonedds/blob/0.10.5/docs/manual/security.rst) only; hardware is not mentioned |
+
+Not tried: a real TPM or a hardware module, a key made inside the TPM instead of imported, and how much slower joining gets.
+
+A module stops copying, not use: somebody with the PIN and access to the module on that computer can still sign with it, as a second holder. SoftHSM keeps its keys in files, so it is only good for trying this out.

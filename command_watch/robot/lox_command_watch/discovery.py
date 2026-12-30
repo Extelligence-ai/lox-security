@@ -38,6 +38,7 @@ class Origin:
     where: set = field(default_factory=set)  # sender addresses, with this machine's own written as LOCAL
     network: str | None = None  # the container network the address belongs to, if we can tell
     goodbye: bool = False  # it announced that it was leaving
+    heard: float | None = None  # when it last announced that it is there (monotonic)
     # The rest only for programs on this machine, also in containers. None: we could not see it.
     uid: int | None = None
     program: str | None = None  # its file
@@ -168,6 +169,8 @@ class Discovery:
         if len(self.programs) > MAX_PROGRAMS:
             del self.programs[next(iter(self.programs))]
         origin.goodbye = leaving
+        if not leaving:
+            origin.heard = time.monotonic()
         where = LOCAL if is_local(address) else address
         if where not in origin.where and len(origin.where) < 16:
             origin.where.add(where)

@@ -80,6 +80,10 @@ class Security:
             return None
         return self.names.get(key_id(gid), key_id(gid))
 
+    def label(self, key):
+        """The enclave's path for a key ID, if we know it."""
+        return self.names.get(key, key)
+
     def record(self, gid):
         return {"enclave_or_key": self.name(gid), "proven": self.state == PROVEN and self.name(gid) is not None}
 

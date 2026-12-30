@@ -6,7 +6,7 @@ import ipaddress
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import yaml
 
@@ -20,6 +20,7 @@ DEFAULTS = {
     "restart_grace_s": 30.0,  # must exceed the DDS lease (20 s by default in Fast DDS)
     "restart_window_s": 60.0,  # an approved name that comes back later than this is reported, with low confidence
     "origin_grace_s": 10.0,  # a program's announcement can arrive after its endpoint; they come every 3 to 8 s
+    "shared_key_s": 5.0,  # two programs with one key ran together for this long: not a restart
     "settle_s": 3.0,  # publishers found this soon after the watcher's start were there before it
     "blind_after_s": 10.0,  # no listener on a command topic for this long
     "odometry_stale_s": 2.0,
@@ -42,6 +43,7 @@ class Policy:
     settings: dict
     origins: dict  # topic -> {full node name: Allowed}, only for names whose origin the owner approved
     identities: dict  # topic -> {full node name: enclave path or key ID}, the same for keys
+    holders: dict = field(default_factory=dict)  # enclave path or key ID -> programs that may hold its key at once
 
 
 @dataclass(frozen=True)
@@ -141,7 +143,7 @@ def _origin(raw, where):
 
 
 def parse_policy(raw) -> Policy:
-    _keys(raw, ("robot", "approved_by", "topics", "motion", "settings"), "approved list")
+    _keys(raw, ("robot", "approved_by", "topics", "motion", "settings", "holders"), "approved list")
     for key in ("robot", "approved_by"):
         _need(
             isinstance(raw.get(key), str) and raw[key].strip(),
@@ -171,12 +173,27 @@ def parse_policy(raw) -> Policy:
     if raw.get("motion") is not None:
         _keys(raw["motion"], ("topic",), "motion")
         motion = _full_name(raw["motion"].get("topic"), "motion")
+    holders = raw.get("holders") or {}
+    _need(isinstance(holders, dict), "holders must be a mapping")
+    for identity, count in holders.items():
+        _need(
+            isinstance(identity, str) and valid(identity),
+            f"holders: {identity!r} is not the path of an enclave, like /nav, or a key ID from `learn`",
+        )
+        _need(type(count) is int and count > 0, f"holders {identity}: must be a whole number above 0")
     settings = raw.get("settings") or {}
     _keys(settings, DEFAULTS, "settings")
     for key, value in settings.items():
         _need(type(value) in (int, float) and math.isfinite(value) and value > 0, f"settings: {key} must be above 0")
     return Policy(
-        raw["robot"].strip(), raw["approved_by"].strip(), topics, motion, {**DEFAULTS, **settings}, origins, identities
+        raw["robot"].strip(),
+        raw["approved_by"].strip(),
+        topics,
+        motion,
+        {**DEFAULTS, **settings},
+        origins,
+        identities,
+        holders,
     )
 
 
@@ -246,10 +263,10 @@ def _propose_identity(names):
     return [f"      identity: {json.dumps(names[0])}"]
 
 
-def propose(robot, seen, motion_topic, origins=None, identities=None) -> str:
+def propose(robot, seen, motion_topic, origins=None, identities=None, holders=None) -> str:
     """YAML for the owner to review. ``seen`` is topic -> {full node name: most seen at once}; ``origins`` is
     topic -> {full node name: [discovery.Origin]}; ``identities`` is topic -> {full node name: [enclave or key ID]}, only
-    with ROS 2 security on."""
+    with ROS 2 security on; ``holders`` is enclave or key ID -> programs that held its key at once."""
     lines = [
         "# PROPOSED by `learn`. This is what was publishing while it listened, not what should be.",
         "# If an intruder was present, it is in this list. Delete anything you do not recognise,",
@@ -276,6 +293,11 @@ def propose(robot, seen, motion_topic, origins=None, identities=None) -> str:
                 lines += _propose_identity(identities.get(topic, {}).get(node, []))
         if len(nodes) > len(good):
             lines.append(f"  # {len(nodes) - len(good)} publisher(s) on {topic} had no valid node name; left out")
+    if holders:
+        lines.append("holders:  # how many programs may hold each key at once; one more may have a copy of it")
+        for identity, count in sorted(holders.items()):
+            note = "  # shared: the key cannot tell these apart, better give each its own enclave" if count > 1 else ""
+            lines.append(f"  {json.dumps(identity)}: {count}{note}")
     if motion_topic:
         lines += ["motion:", f"  topic: {motion_topic}"]
     return "\n".join(lines) + "\n"

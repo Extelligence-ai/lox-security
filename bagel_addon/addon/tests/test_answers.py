@@ -133,6 +133,20 @@ def test_a_program_that_was_there_before_lox_is_explained(lox, answers):
     assert any("start after Lox" in x for x in answers.next_steps(finding_id(answers))["steps"])
 
 
+@pytest.mark.parametrize("topic", ["/cmd_vel", None])
+@pytest.mark.parametrize(
+    "confidence, words", [("high", "may use a copied key"), ("low", "share one key without saying")]
+)
+def test_a_shared_key_is_explained(lox, answers, confidence, words, topic):
+    change = {"rule": "shared_identity", "confidence": confidence, "topic": topic}
+    write_lines(lox / "events.jsonl", [e | change for e in lox_events()[0] if e["kind"] == "finding"])
+    said = answers.explain(finding_id(answers))["answer"]
+    assert words in said and ("could command" in said) == bool(topic)
+    assert ("held a key" in answers.findings()["answer"]) == (topic is None)
+    steps = answers.next_steps(finding_id(answers))["steps"]
+    assert any("treat the key as stolen" in x for x in steps) and not any("plan for ROS 2 security" in x for x in steps)
+
+
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
     write_lines(

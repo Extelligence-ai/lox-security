@@ -72,4 +72,5 @@ def check(directory, max_age, now, ready=False):
     words = "; ".join([str(state).upper(), *status.get("reasons", [])])
     if status.get("names_note"):
         words += f"\nNote: {status['names_note']}"
+    words += "".join(f"\nWarning: {w}" for w in status.get("key_warnings", []))
     return {"watching": 0, "degraded": 1, "starting": 1}.get(state, 2), words

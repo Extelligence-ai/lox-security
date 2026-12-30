@@ -24,6 +24,7 @@ python3 -m lox_command_watch check --dir /var/log/lox
 To choose otherwise, set `FASTDDS_BUILTIN_TRANSPORTS` yourself, for example to `DEFAULT` for Fast DDS's own choice.
 `check` only reads a file and does not use the network.
 
+`check --keystore DIR` looks at who can read your private keys; see [Keeping keys safe](#keeping-keys-safe).
 `check` and `who` also say whether node names are unauthenticated (ROS 2 security off) or keys are proven.
 `check --ready` is for start order only: 0 as soon as the robot's software may start.
 `check` exits 0 watching, 1 starting or degraded, 2 blind, stopped, hung or never started. A killed
@@ -74,10 +75,11 @@ blind or dead watcher sends **no** alert, so keep running `check`.
 ## Demo and measurements
 
 Needs Docker with Compose. `demo/run.sh` starts a simulated robot, the watcher and a rogue publisher in its own
-container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, `keys` for ROS 2 security, or `started` for containers and how a program was started); results are in [RESULTS.md](RESULTS.md).
+container. `demo/measure.sh OUTPUT_DIR` repeats attacks and restarts, and `demo/takeover.sh OUTPUT_DIR` repeats takeovers of the approved name (add `origins` to approve what `learn` proposes, `keys` for ROS 2 security, `started` for containers and how a program was started, or `shared` for copied keys); results are in [RESULTS.md](RESULTS.md).
 `demo/machine.sh OUTPUT_DIR` does the same with programs started by systemd.
 `demo/boot.sh OUTPUT_DIR` boots a robot computer with Lox and a signed list again and again.
 `demo/secure.sh` shows a robot with ROS 2 security and a real keystore, about a minute.
+`demo/hardware.sh` tries keys in a PKCS#11 module and in a simulated TPM; it downloads packages.
 `demo/alerts.sh` shows `who`, and alerts to a local stand-in address that works and one that never answers.
 The robot is a minimal simulated base, not Gazebo.
 
@@ -100,6 +102,8 @@ topics:
         parent: "/usr/bin/python3.12 /opt/ros/jazzy/bin/ros2 launch nav2_bringup *"  # what started it; * is any text
         command: "/opt/ros/jazzy/lib/nav2_collision_monitor/collision_monitor --ros-args *"
       identity: /nav         # optional, only with ROS 2 security: the enclave whose key it must hold
+holders:                     # optional, only with ROS 2 security: programs that may hold each key at once
+  /nav: 1
 motion:                      # optional; without it motion is "unknown"
   topic: /odom               # nav_msgs/Odometry
 settings:                    # optional; defaults are in lox_command_watch/policy.py
@@ -197,12 +201,46 @@ export ROS_SECURITY_ENABLE=true ROS_SECURITY_STRATEGY=Enforce ROS_SECURITY_KEYST
   to, it proposes the key's ID, such as `key:ae597208aab1`; you can replace it with the enclave's path.
 - `watch` reports an approved node name with any other key as `unapproved_identity`. It does not start if the list has
   identities and security is off.
+- `watch` reports a key that more running programs hold than `holders` allows as `shared_identity`. `learn` proposes the numbers it saw.
 - Give each program that commands the robot its own enclave: programs that share one cannot be told apart by key.
 - The permissions let the watcher publish only its own topics. It needs none for command topics.
 - A program without a valid key is kept out by DDS itself, so the watcher does not see it and reports nothing.
 
 With security off nothing changes, and `check`, `who`, `learn` and `status.json` say that names are unauthenticated. Details and
 what remains uncaught: [DESIGN.md](DESIGN.md#proven-identity-ros-2-security).
+
+### Keeping keys safe
+
+Whoever can read a private key can be that program. `ros2 security` makes them readable by every user of the computer, so:
+
+```bash
+umask 077                                   # before `ros2 security create_keystore`; for an existing one: chmod -R go-rwx KEYSTORE
+python3 -m lox_command_watch check --keystore /etc/robot/keys   # as root, on the robot; needs no watcher and no ROS 2
+```
+
+It exits 0 if there is nothing to warn about, 1 with warnings, 2 if it cannot look. The watcher also looks at its own keystore, and `check --dir` prints
+those warnings without changing its exit code.
+
+- Copy only `enclaves/NAME` to a robot, never `private/`: its key can make a valid key for any program.
+- To take away the copy itself, keep the key in a TPM or another PKCS#11 module. **This works with Fast DDS. With Cyclone DDS under ROS 2 Jazzy it does not:** protect the
+  file, and run each program as its own user.
+
+With Fast DDS, a file `key.p11` in the enclave's folder holds the key's address instead of the key. For a TPM, on the robot, as the user that runs the node:
+
+```bash
+sudo apt install libengine-pkcs11-openssl libtpm2-pkcs11-1 libtpm2-pkcs11-tools
+export TPM2_PKCS11_STORE=/var/lib/robot/tpm                      # a folder only for this user
+tpm2_ptool init --path $TPM2_PKCS11_STORE
+tpm2_ptool addtoken --pid=1 --label=robot --userpin=PIN --sopin=OTHER_PIN --path $TPM2_PKCS11_STORE
+tpm2_ptool import --label=robot --key-label=nav --userpin=PIN --privkey=KEYS/enclaves/nav/key.pem --algorithm=ecc --path $TPM2_PKCS11_STORE
+echo 'pkcs11:token=robot;object=nav;type=private' > KEYS/enclaves/nav/key.p11
+rm KEYS/enclaves/nav/key.pem                                     # and every other copy; a deleted file can sometimes be recovered
+# for the node:
+export PKCS11_PROVIDER=/usr/lib/$(uname -m)-linux-gnu/libtpm2_pkcs11.so.1 FASTDDS_PKCS11_PIN=PIN
+```
+
+`demo/hardware.sh` runs these steps with a **simulated** TPM, and with SoftHSM; no real TPM has been tried. For another module, use its own tool to import the key and
+name its library in `PKCS11_PROVIDER`. Do not write the PIN into `key.p11`. What was tried and what was only read: [DESIGN.md](DESIGN.md#copied-keys).
 
 ## Output
 
@@ -215,7 +253,7 @@ and a one-sentence `message`. `event` is `opened`, then `motion` if motion follo
 all three share a `finding_id`. "Motion followed" is about timing. It does not show who caused it.
 
 `confidence` is `high` or `low`. When it is `low`, the message starts with `LOW CONFIDENCE` and
-`low_confidence_reason` says why. There are four cases:
+`low_confidence_reason` says why. There are five cases:
 
 - `unidentified_publisher`: a publisher left before saying which node it is, while every approved one was present. It could
   be a stranger that left within about a second, or an approved node's replacement that died right after a crash. It gets
@@ -224,6 +262,7 @@ all three share a `finding_id`. "Motion followed" is about timing. It does not s
   the same container bridge, from another image, unit or parent process, with other arguments, more than `restart_window_s` after it was last seen, or without showing its address. From another machine or compose service, or as another program or user, it is `high`.
 - `present_at_start`: with `--starts-first`, a publisher with an approved name that was already there when the watcher started. Always `low`,
   because the robot's own software may have started too early.
+- `shared_identity`: more running programs hold an approved key than expected, but the list has no `holders` for it, or keys are not proven. Otherwise `high`.
 - `unapproved_origin`: the list says where the node may run, but the watcher could not see it. When it saw a wrong value, it
   is `high`.
 
@@ -232,6 +271,9 @@ all three share a `finding_id`. "Motion followed" is about timing. It does not s
 
 `publisher.origin` has the `addresses`, `program`, `uid`, `container` (`id`, `name`, `compose`, `images`), `unit` and `started_by` that were seen (`null`
 if not seen). `local` has the full command lines. It is only in `events.jsonl`, because command lines can hold passwords.
+
+A `shared_identity` finding has a `shared_key` part: `enclave_or_key`, `allowed` and the `programs`, oldest first. Its `topic` is `null` for a key that no
+command topic is approved for. `status.json` has all `shared_keys`, and `key_warnings`.
 
 A `replaced_publisher` finding has a `replacement` part with the evidence: `addresses`, `usual_addresses` (`local` is
 this machine), `previous_endpoint`, `seconds_away`, and in `previous` how the earlier one left: `said_goodbye`, `went_silent`,

@@ -21,7 +21,9 @@ from .alerts import from_env
 from .containers import Docker
 from .discovery import Discovery
 from .engine import Endpoint, Engine
+from .holders import Holders
 from .identity import OFF, OPEN, Security
+from .keys import scan
 from .output import Output, for_others
 from .policy import PolicyError, _full_name, propose
 from .process import started
@@ -36,12 +38,51 @@ def _node(name, namespace):
     return None if name in _UNKNOWN or namespace in _UNKNOWN else namespace.rstrip("/") + "/" + name
 
 
+def _endpoints(infos):
+    return [Endpoint(bytes(i.endpoint_gid).hex(), _node(i.node_name, i.node_namespace), i.topic_type) for i in infos]
+
+
 def _look(node, topic):
-    found = [
-        Endpoint(bytes(i.endpoint_gid).hex(), _node(i.node_name, i.node_namespace), i.topic_type)
-        for i in node.get_publishers_info_by_topic(topic)
-    ]
-    return found, node.count_subscribers(topic)
+    return _endpoints(node.get_publishers_info_by_topic(topic)), node.count_subscribers(topic)
+
+
+class _Everyone:
+    """The programs on the graph, not only those that can command: one endpoint of each is enough.
+
+    Every ROS 2 program publishes `ros_discovery_info`, and nearly every node `/rosout`, which has its name; those are read
+    once a second. Only if a program announces itself with a key and is on neither, as with plain DDS, all topics are read,
+    at most every five seconds. An announcement alone is no proof: it can be forged without a key, but such a program does
+    not get onto the graph."""
+
+    def __init__(self, node, discovery):
+        self.node, self.discovery, self.found, self.rest, self.next, self.next_all = node, discovery, [], [], 0.0, 0.0
+
+    def look(self, now):
+        if now >= self.next:
+            self.next = now + 1.0
+            ask = self.node.get_publishers_info_by_topic
+            self.found = _endpoints([*ask("/rosout"), *ask("ros_discovery_info", no_mangle=True)])
+            known = {e.gid[:24] for e in self.found}
+            if now >= self.next_all:
+                missing = {p for p in self.discovery.programs if int(p[:2], 16) >= 0x80} - known
+                self.next_all, self.rest = now + 5.0, self._all(missing) if missing else []
+        return self.found + self.rest
+
+    def _all(self, missing):
+        found = {}
+        for topic, _ in self.node.get_topic_names_and_types(no_demangle=True):
+            for ask in (self.node.get_publishers_info_by_topic, self.node.get_subscriptions_info_by_topic):
+                found.update({e.gid[:24]: e for e in _endpoints(ask(topic, no_mangle=True)) if e.gid[:24] in missing})
+        return list(found.values())
+
+
+def _key_warnings(security):
+    if security.state == OFF:
+        return []
+    try:
+        return scan(os.environ.get("ROS_SECURITY_KEYSTORE", ""))
+    except OSError as exc:
+        return [f"cannot look at the private keys: {exc.strerror}"]
 
 
 def _say(text):
@@ -106,6 +147,9 @@ def watch(policy, directory, signed=None, first=False):
         policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin, security, first, known, began
     )
 
+    everyone = _Everyone(node, discovery) if security.state != OFF else None
+    key_warnings = _key_warnings(security)
+
     def on_odometry(msg):
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         engine.odometry(time.monotonic(), math.hypot(v.x, v.y), abs(w.z))
@@ -148,6 +192,8 @@ def watch(policy, directory, signed=None, first=False):
             status["reasons"] = status["reasons"] + stale
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
         status["sight"] = discovery.sight()
+        if security.state != OFF:
+            status["key_warnings"] = key_warnings
         status["origins"] = discovery.error or ("heard" if discovery.programs else "no DDS announcement heard")
         status["alerts"], problem = alerts.status(), alerts.problem()
         if problem:
@@ -169,6 +215,8 @@ def watch(policy, directory, signed=None, first=False):
     by = f", signed in release {release['release_id']} (sequence {release['sequence']})" if release else ""
     lifecycle("starting", f"watcher started, list approved by {policy.approved_by}{by}", **gap)
     _say(f"{policy.robot}: {names_note}")
+    for warning in key_warnings:
+        _say(f"{policy.robot}: warning: {warning}")
     if alerts.on:
         _say(f"{policy.robot}: alerts are on for findings: {', '.join(alerts.events)}")
     next_look = next_status = 0.0
@@ -182,7 +230,9 @@ def watch(policy, directory, signed=None, first=False):
                 continue
             next_look = now + policy.settings["poll_s"]
             discovery.look()
-            events = engine.observe(now, {t: _look(node, t) for t in policy.topics})
+            events = engine.observe(
+                now, {t: _look(node, t) for t in policy.topics}, everyone.look(now) if everyone else ()
+            )
             for event in events:
                 out.emit(event)  # the local record first
                 alerts.offer(for_others(event))
@@ -207,12 +257,13 @@ def watch(policy, directory, signed=None, first=False):
                 if engine.ready(now) and not told_ready:
                     told_ready = True
                     _tell_systemd("READY=1")
-                if reload and now >= next_reload:
-                    next_reload = now + RELOAD_S
+                if now >= next_reload:
+                    next_reload, key_warnings = now + RELOAD_S, _key_warnings(security)
                     try:
-                        again, stale = reload()[1:]
-                        if again["sha256"] != release["sha256"]:
-                            stale = ["another list has been signed and accepted: restart the watcher to use it"]
+                        if reload:
+                            again, stale = reload()[1:]
+                            if again["sha256"] != release["sha256"]:
+                                stale = ["another list has been signed and accepted: restart the watcher to use it"]
                     except PolicyError as exc:
                         stale = [f"the list in use is no longer the signed one: {exc}"]
                 if not events:
@@ -251,10 +302,17 @@ def learn(args):
     unnamed, names, origins, docker = {}, {}, {}, Docker()
     discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"), docker)
     security, identities = Security(os.environ), {}
+    own = "/" + (os.environ.get("ROS_SECURITY_ENCLAVE_OVERRIDE") or "/").strip("/")
+    everyone, running, most = _Everyone(node, discovery), Holders(discovery.origin), {}
     end = time.monotonic() + args.seconds
     while not stop and time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=0.1)
         discovery.look()
+        if security.state != OFF:
+            now = time.monotonic()
+            running.see(now, everyone.look(now))
+            for key, programs in running.together(now, 0.0, 0.0).items():
+                most[security.label(key)] = max(len(programs), most.get(security.label(key), 0))
         for topic in args.topic:
             endpoints, count = _look(node, topic)
             listeners[topic] = max(listeners[topic], count)
@@ -282,7 +340,9 @@ def learn(args):
         with open(args.out, "x", encoding="utf-8") as f:
             where = {t: {n: list(found.values()) for n, found in by_name.items()} for t, by_name in origins.items()}
             keys = {t: {n: list(found) for n, found in by_name.items()} for t, by_name in identities.items()}
-            f.write(propose(args.robot, seen, args.motion_topic, where, None if security.state == OFF else keys))
+            if most.get(own) == 1:  # only us; `who` may use the watcher's key beside it
+                del most[own]
+            f.write(propose(args.robot, seen, args.motion_topic, where, None if security.state == OFF else keys, most))
     except OSError as exc:
         raise PolicyError(f"cannot write {args.out}: {exc.strerror}") from exc
     print(f"Proposal written to {args.out}. Nothing is approved: review it, then fill in approved_by.")
