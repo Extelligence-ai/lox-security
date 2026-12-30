@@ -1,0 +1,11 @@
+# Exact versions that lox-security 0.1.0 was tested with, for Python 3.10 to 3.12. Made from the uv.lock of the tag v0.1.0; do not edit.
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+cryptography==48.0.1 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
+cryptography==51.0.1 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
+pycparser==3.11 ; python_full_version < '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pycparser==3.12 ; python_full_version >= '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pyyaml==6.0.5
+securesystemslib==1.6.0
+tuf==7.0.1
+typing-extensions==4.16.0 ; python_full_version < '3.11'
+urllib3==2.8.1

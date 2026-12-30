@@ -74,7 +74,8 @@ actionlint
 
 - Versions follow [semver](https://semver.org). `lox-security` and `lox-bagel` always carry the same one.
 - Set `version` in `pyproject.toml` and `bagel_addon/addon/pyproject.toml`, run `uv lock` in both folders, and change the
-  install commands in the READMEs. Merge that, then push the tag `vX.Y.Z`. The `pypi-publish` workflow tests and builds
+  install commands in the READMEs. Write the tested versions, in both folders, to a new
+  `constraints/PACKAGE-X.Y.Z.txt` with `uv export --locked --no-dev --no-emit-project --no-hashes`. Merge that, then push the tag `vX.Y.Z`. The `pypi-publish` workflow tests and builds
   again, and waits for a maintainer to approve each of the two packages.
 - A large release goes out as a prerelease first (`X.Y.0b1`, tag `vX.Y.0b1`), with written conditions for ending the beta.
 - A single risky feature is labelled experimental where it is described, with what would end that, instead of holding back
