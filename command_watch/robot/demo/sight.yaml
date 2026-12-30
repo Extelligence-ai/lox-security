@@ -1,0 +1,10 @@
+# On top of compose.yaml: the watcher may look up which container and program sent something, and what started it.
+# The Docker socket gives it full control of the machine. README.md has a safer way.
+services:
+  watcher:
+    pid: host
+    cap_add: [SYS_PTRACE]
+    environment: {PYTHONPATH: "/lox:/release_proof", DOCKER_HOST: "${DOCKER_HOST_SEEN:-unix:///var/run/docker.sock}"}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../../../release_proof/robot/src:/release_proof:ro

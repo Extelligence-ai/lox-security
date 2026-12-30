@@ -10,7 +10,7 @@ x-ros: &ros
   stop_grace_period: 5s
 services:
   robot: {<<: *ros, command: python3 demo/robot.py}
-  controller: {<<: *ros, command: python3 demo/controller.py}
+  controller: {<<: *ros, command: "${CONTROLLER:-python3 demo/controller.py}"}
   watcher:
     <<: *ros
     command: python3 -m lox_command_watch watch --policy ${POLICY:-/data/approved.yaml} --dir /data

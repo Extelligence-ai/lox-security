@@ -123,3 +123,65 @@ def test_identity_is_optional_and_proposed_only_with_security():
     p = parse_policy(raw | {"approved_by": "Sam"})
     assert p.identities == {"/cmd_vel": {"/nav": "/nav", "/raw": "key:ae597208aab1"}}
     assert "identity:" not in propose("r1", seen, None, {}, None)
+
+
+DIGEST = "sha256:" + "ab" * 32
+
+
+def test_how_a_program_is_started_can_be_approved():
+    origin = {
+        "compose": "nav/ctl",
+        "image": f"nav@{DIGEST}",
+        "parent": "/bin/ros2 launch * x:=1",
+        "unit": "nav.service",
+    }
+    raw = {"robot": "r", "approved_by": "S", "topics": {"/cmd_vel": [{"node": "/a", "origin": origin}]}}
+    allowed = parse_policy(raw).origins["/cmd_vel"]["/a"]
+    seen = {
+        "compose": "nav/ctl",
+        "images": ("sha256:1", DIGEST),
+        "unit": "nav.service",
+        "parent": "/bin/ros2 launch /tmp/a b x:=1",
+    }
+    assert allowed.needs_docker and allowed.refuse(Origin({"local"}, **seen)) is None
+    for name, value, words in (
+        ("compose", "nav/rogue", "compose service nav/ctl was approved"),
+        ("images", ("sha256:1",), f"image {DIGEST} was approved"),
+        ("unit", "no systemd unit", "systemd unit nav.service was approved"),
+        ("parent", "/bin/ros2 launch x:=2", "whose parent process is not the approved one"),
+    ):
+        what, unsure = allowed.refuse(Origin({"local"}, **seen | {name: value}))
+        assert words in what and not unsure, name
+        assert allowed.refuse(Origin({"local"}, **seen | {name: None}))[1]
+    for bad in ({"image": "nav:latest"}, {"unit": ""}, {"parent": ["x"]}, {}):
+        with pytest.raises(PolicyError):
+            parse_policy(raw | {"topics": {"/cmd_vel": [{"node": "/a", "origin": bad}]}})
+
+
+def test_proposes_how_each_program_was_started():
+    ctl = Origin(
+        {"172.18.0.3"},
+        "172.18.0.0/16",
+        uid=0,
+        program="/opt/nav",
+        command="/opt/nav '*'",
+        unit="no systemd unit",
+        parent="container start",
+        container_id="a" * 64,
+        container="nav-ctl-1",
+        compose="nav/ctl",
+        images=(DIGEST,),
+    )
+    hand = Origin({"local"}, program="/opt/x", unit="a login session", parent="/bin/bash", container_id="no container")
+    text = propose("r", {"/cmd_vel": {"/a": 1, "/b": 1}}, None, {"/cmd_vel": {"/a": [ctl], "/b": [hand]}})
+    a, b = (e["origin"] for e in yaml.safe_load(text)["topics"]["/cmd_vel"])
+    assert a == {
+        "address": ["172.18.0.0/16"],
+        "program": "/opt/nav",
+        "uid": 0,
+        "compose": "nav/ctl",
+        "image": DIGEST,
+        "parent": "container start",
+        "command": "/opt/nav '*'",
+    }
+    assert b == {"address": ["local"], "program": "/opt/x", "parent": "/bin/bash"} and "started by hand" in text

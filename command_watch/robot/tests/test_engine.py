@@ -597,3 +597,73 @@ def test_findings_have_no_identity_without_security():
     s.pubs["bad"] = "/rogue"
     assert "identity" not in s.findings(1)[0]["publisher"]
     assert "identities" not in s.e.status(s.t)["commanders"]["/cmd_vel"][0]
+
+
+PLACE = {
+    "uid": 0,
+    "program": "/opt/nav",
+    "command": "/opt/nav -x",
+    "unit": "no systemd unit",
+    "parent": "/sbin/docker-init -- nav",
+    "parent_program": "/sbin/docker-init",
+    "container_id": "a" * 64,
+    "container": "nav-ctl-1",
+    "images": ("sha256:1",),
+    "compose": "nav/ctl",
+}
+NET = "172.18.0.0/16"
+
+
+def place(where="172.18.0.3", **change):
+    return Origin({where}, NET, **(PLACE | change))
+
+
+def replaced_by(new, sim=None):
+    """The real node is gone and one with this origin takes its name."""
+    s = sim or Sim()
+    s.origins = {"ok1": place(), "new": new}
+    s.run(5)
+    s.pubs = {"new": OK}
+    return s.run(3)
+
+
+def test_a_restart_in_the_same_place_is_noted_as_such_also_with_a_swapped_address():
+    for new in (place(container_id="b" * 64), place("172.18.0.7", container_id="b" * 64, container="nav-ctl-2")):
+        (note,) = replaced_by(new)
+        assert note["kind"] == "note" and "the way it was started are the same" in note["message"]
+
+
+def test_a_change_of_place_has_the_confidence_that_an_owner_could_not_explain_it():
+    for change, confidence in (
+        ({"compose": "x/rogue", "container": "x-rogue-1"}, "high"),
+        ({"program": "/opt/evil"}, "high"),
+        ({"container_id": "no container", "container": "no container", "compose": "no container"}, "high"),
+        ({"images": ("sha256:2",)}, "low"),
+        ({"parent": "container runtime", "parent_program": "container runtime"}, "low"),
+        ({"command": "/opt/nav -y"}, "low"),
+        ({"unit": "a login session"}, "low"),
+    ):
+        (f,) = replaced_by(place(**change))
+        assert (f["rule"], f["confidence"]) == ("replaced_publisher", confidence), change
+    (f,) = replaced_by(place("172.18.0.9", compose="x/rogue"))
+    assert f["confidence"] == "high" and "of compose service x/rogue" in f["message"]
+    (f,) = replaced_by(Origin({"172.18.0.9"}, NET))  # nothing can be looked up: as before
+    assert f["confidence"] == "low" and "swap addresses" in f["message"]
+
+
+def test_waits_for_the_look_up():
+    s, new = Sim(), Origin({"172.18.0.3"}, NET, pending=True)
+    assert replaced_by(new, s) == []
+    vars(new).update(PLACE | {"compose": "x/rogue", "pending": False})
+    assert events(s.findings(1)) == [("opened", "replaced_publisher")]
+
+
+def test_an_approved_place_is_checked_at_once_and_command_lines_stay_here():
+    approved = {k: PLACE[k] for k in ("compose", "parent", "command")}
+    new = place(parent="container runtime", parent_program="container runtime", command="/opt/nav --token s3cret")
+    f = next(x for x in replaced_by(new, Sim(origin=approved)) if x["kind"] == "finding")
+    assert (f["rule"], f["confidence"]) == ("unapproved_origin", "high")
+    assert "whose parent process is not the approved one" in f["message"]
+    assert f["publisher"]["origin"]["started_by"] == "container runtime"
+    assert f.pop("local") == {"command": "/opt/nav --token s3cret", "started_by": "container runtime"}
+    assert "s3cret" not in str(f)

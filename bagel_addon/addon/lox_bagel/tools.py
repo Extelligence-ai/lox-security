@@ -32,12 +32,12 @@ RULES = {
     ),
     "replaced_publisher": (
         "a new program that took over an approved name",
-        "It uses an approved name but came from another network address, program file or user than the approved program did before. An "
+        "It uses an approved name but came from another network address, program file, user or container than the approved program did before. An "
         "ordinary restart does not look like this.",
     ),
     "unapproved_origin": (
         "a program using an approved name from a place that is not approved",
-        "It uses an approved name, but its network address, program file or user is not the one the owner approved.",
+        "It uses an approved name, but its network address, program file, user, container or the way it was started is not the one the owner approved.",
     ),
     "unapproved_identity": (
         "a program using an approved name with a security key that is not approved",
@@ -57,7 +57,7 @@ LOW = {
         "a new program that took over an approved name",
         "Confidence is low because there are two explanations, and Lox cannot tell which is right: an impostor that "
         "took the name while the approved program was away, or the approved program itself, started again later than "
-        "usual or with a new address.",
+        "usual, with a new address or in another way.",
     ),
     "unapproved_origin": (
         "a program using an approved name whose origin could not be seen",

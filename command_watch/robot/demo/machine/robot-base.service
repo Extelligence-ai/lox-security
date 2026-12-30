@@ -1,0 +1,10 @@
+[Unit]
+Description=Simulated robot base
+
+[Service]
+WorkingDirectory=/lox
+ExecStart=/usr/local/bin/ros-env python3 demo/robot.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

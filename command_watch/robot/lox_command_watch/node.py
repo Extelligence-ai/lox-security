@@ -17,10 +17,11 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
 from .alerts import from_env
+from .containers import Docker
 from .discovery import Discovery
 from .engine import Endpoint, Engine
 from .identity import OFF, OPEN, Security
-from .output import Output
+from .output import Output, for_others
 from .policy import PolicyError, _full_name, propose
 from .who import Gather, classify, render
 
@@ -79,7 +80,9 @@ def watch(policy, directory):
     pub = node.create_publisher(String, EVENTS_TOPIC, 100)
     out = Output(directory, lambda text: pub.publish(String(data=text)), time.time)
     alerts, alerts_failing = from_env(os.environ), False
-    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    docker = Docker()
+    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"), docker)
+    needs_docker = any(a.needs_docker for names in policy.origins.values() for a in names.values())
     engine = Engine(policy, lambda t: time.time() - (time.monotonic() - t), discovery.origin, security)
 
     def on_odometry(msg):
@@ -116,6 +119,10 @@ def watch(policy, directory):
             problem = discovery.error or "no DDS announcement heard"
             status["reasons"] = status["reasons"] + [f"cannot see where publishers come from: {problem}"]
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
+        if needs_docker and docker.error:
+            status["reasons"] = status["reasons"] + [f"cannot see containers, which the list approves: {docker.error}"]
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
+        status["sight"] = discovery.sight()
         status["origins"] = discovery.error or ("heard" if discovery.programs else "no DDS announcement heard")
         status["alerts"], problem = alerts.status(), alerts.problem()
         if problem:
@@ -152,7 +159,7 @@ def watch(policy, directory):
             events = engine.observe(now, {t: _look(node, t) for t in policy.topics})
             for event in events:
                 out.emit(event)  # the local record first
-                alerts.offer(event)
+                alerts.offer(for_others(event))
                 _say(
                     event.get("message") or "; ".join([f"{policy.robot}: {event['state'].upper()}", *event["reasons"]])
                 )
@@ -196,7 +203,8 @@ def learn(args):
         _full_name(topic, "topic")
     node, stop = _start("lox_command_watch_learn")
     seen, listeners = {t: {} for t in args.topic}, dict.fromkeys(args.topic, 0)
-    unnamed, names, origins, discovery = {}, {}, {}, Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    unnamed, names, origins, docker = {}, {}, {}, Docker()
+    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"), docker)
     security, identities = Security(os.environ), {}
     end = time.monotonic() + args.seconds
     while not stop and time.monotonic() < end:
@@ -234,6 +242,11 @@ def learn(args):
         raise PolicyError(f"cannot write {args.out}: {exc.strerror}") from exc
     print(f"Proposal written to {args.out}. Nothing is approved: review it, then fill in approved_by.")
     print(f"Note: {security.words()}.")
+    sight = discovery.sight()
+    if sight["processes"] != "seen":
+        print("Note: cannot see other programs' processes here, so how they were started is not proposed.")
+    if docker.error:
+        print(f"Note: containers cannot be identified: {docker.error}.")
     return 0
 
 
@@ -241,7 +254,7 @@ def who(args):
     _say(f"Listening for {args.seconds:g} s, or up to {args.seconds * 3:g} s if discovery is slow...")
     node, stop = _start("lox_command_watch_who", enable_rosout=False, start_parameter_services=False)
     begin = now = time.monotonic()
-    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"), Docker())
     seen = Gather(begin, discovery.origin, Security(os.environ))
     while not stop and (now - begin < args.seconds or not seen.settled(now)) and now - begin < args.seconds * 3:
         rclpy.spin_once(node, timeout_sec=0.1)

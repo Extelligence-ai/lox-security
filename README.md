@@ -59,7 +59,7 @@ They need Docker with Compose and uv. The Release Proof demo also needs `docker 
 ## Tests
 
 ```bash
-docker run --rm -v "$PWD/command_watch/robot":/lox:ro -w /lox -e PYTHONDONTWRITEBYTECODE=1 ros:jazzy-ros-core python3 -m pytest -p no:cacheprovider -q tests
+docker run --rm -v "$PWD":/lox:ro -w /lox/command_watch/robot -e PYTHONDONTWRITEBYTECODE=1 ros:jazzy-ros-core python3 -m pytest -p no:cacheprovider -q tests
 uv run pytest -q                                  # Release Proof
 (cd bagel_addon/addon && uv run pytest -q)
 ```

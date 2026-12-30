@@ -7,6 +7,7 @@ from collections import namedtuple
 from dataclasses import dataclass, field
 
 from .identity import OFF, PROVEN, Security, key_id, key_id_of
+from .process import NO_COMPOSE
 
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
@@ -48,7 +49,7 @@ class _Finding:
     unsure: str = ""  # why the confidence is low
     left: bool = False  # it had already left when it was reported
     evidence: dict | None = None
-    origin: dict | None = None
+    origin: object = None  # discovery.Origin
     endpoints: dict = field(default_factory=dict)  # gid -> first-seen timestamp
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     motion: str = "not_seen"
@@ -64,9 +65,35 @@ def _same_machine_number(a, b):
     return a[:4] == "010f" and a[:8] == b[:8]
 
 
-def _same_program(a, b):
-    """False only when both are known and differ."""
-    return all(None in (x, y) or x == y for x, y in ((a.program, b.program), (a.uid, b.uid)))
+def _other(a, b, *names):
+    """True when one of these is known for both and differs."""
+    return any(None not in (x := getattr(a, n), y := getattr(b, n)) and x != y for n in names)
+
+
+def _same_container(a, b):
+    """A container keeps its compose service, or else its name and image, when it is restarted or made again."""
+    if not (a.contained and b.contained) or None in (a.container, b.container):
+        return False
+    if NO_COMPOSE in (a.compose, b.compose):
+        return (a.compose, a.container, a.images) == (b.compose, b.container, b.images)
+    return a.compose == b.compose
+
+
+def _change(new, old):
+    """(what is different about how it runs, why that may be ordinary), or None."""
+    words = f"from {new.words()} while the earlier one was from {old.words()}"
+    if _other(new, old, "program", "uid", "compose") or (
+        old.contained != new.contained and new.complete and old.complete
+    ):
+        return words, ""
+    if _other(new, old, "images") or (new.compose == NO_COMPOSE and _other(new, old, "container")):
+        return words, "it may be an update, or a container without a fixed name"
+    if _other(new, old, "unit", "parent", "command"):
+        return (
+            f"{words}, or with other arguments",
+            "it was started in another way, which its owner may have done by hand",
+        )
+    return None
 
 
 class Engine:
@@ -239,8 +266,8 @@ class Engine:
             return
         origin, usual = self.origin(gid), self.usual[topic][s.name]
         where = origin.where if origin else set()
-        if not where and now - s.first < self.s["origin_grace_s"]:
-            return  # its announcement may still arrive
+        if (not where or origin.pending) and now - s.first < self.s["origin_grace_s"]:
+            return  # its announcement may still arrive, or it is being looked up
         allowed = self.policy.origins.get(topic, {}).get(s.name)
         wrong = allowed and allowed.refuse(origin)
         if wrong and wrong[1] and now - s.first < self.s["origin_grace_s"]:
@@ -256,23 +283,26 @@ class Engine:
             self.doubted.add((topic, s.name))
             what.append(f"from {', '.join(sorted(where))}, which cannot be compared with the earlier one")
             unsure.append(doubt)
-        elif where and not any(where & u.where for u in usual):
+        elif where and not (known := [u for u in usual if where & u.where or _same_container(origin, u)]):
             if len(usual) < self.policy.topics[topic][s.name]:
                 usual.append(origin)
             else:
                 before = " or ".join(sorted({", ".join(sorted(u.where)) for u in usual}))
                 what.append(f"from another address ({', '.join(sorted(where))}; before, {before})")
-                if origin.network and any(origin.network == u.network for u in usual):
+                if all(_other(origin, u, "compose") for u in usual):
+                    what[-1] += f", {origin.words()}"
+                    confidence = "high"
+                elif origin.network and any(origin.network == u.network for u in usual):
                     unsure.append("containers on one network can swap addresses when several restart")
                 elif (topic, s.name) in self.doubted:
                     unsure.append(doubt)
                 else:
                     confidence = "high"
-        elif where and usual and not any(_same_program(origin, u) for u in usual if where & u.where):
-            before = next(u for u in usual if where & u.where)
-            what.append(f"from {origin.words()} while the earlier one was from {before.words()}")
-            if (topic, s.name) in self.doubted:
-                unsure.append(doubt)
+        elif where and usual and all(changes := [_change(origin, u) for u in known]):
+            words, ordinary = min(changes, key=lambda c: c[1] == "")
+            what.append(words)
+            if ordinary or (topic, s.name) in self.doubted:
+                unsure.append(ordinary or doubt)
             else:
                 confidence = "high"
         elif not where and usual and s.before:
@@ -293,6 +323,8 @@ class Engine:
                 + (
                     "it proved the approved key"
                     if proven
+                    else "its program, container and the way it was started are the same"
+                    if origin and origin.complete
                     else "a program on the same machine that took its name would look the same"
                 )
             )
@@ -370,7 +402,7 @@ class Engine:
             unsure,
             left,
             self._evidence(topic, gid, s) if rule == REPLACED else None,
-            origin.record() if (origin := self.origin(gid)) else None,
+            self.origin(gid),
             peak=self.speed if self.moving else (0.0, 0.0),
         )
 
@@ -448,7 +480,9 @@ class Engine:
             "message": f"{self.policy.robot}: {message}",
         }
         if f.origin:
-            found["publisher"]["origin"] = f.origin
+            found["publisher"]["origin"] = f.origin.record()
+            if f.origin.command:
+                found["local"] = {"command": f.origin.command, "started_by": f.origin.parent}
         if self.security.state != OFF:
             newest = max(f.endpoints, key=f.endpoints.get)
             found["publisher"]["identity"] = self.security.record(newest)

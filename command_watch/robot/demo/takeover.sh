@@ -3,6 +3,7 @@
 #   takeover.sh OUTPUT_DIR            only names are approved; thirteen simulated robots at once
 #   takeover.sh OUTPUT_DIR origins    the origin that `learn` proposes is approved too; thirteen robots
 #   takeover.sh OUTPUT_DIR keys       ROS 2 security is on, and the key that `learn` proposes is approved too; eleven robots
+#   takeover.sh OUTPUT_DIR started    how it was started is approved: the watcher may use /proc and the Docker socket; ten robots
 set -euo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd) mode=${2:-names}
 cd "$(dirname "$0")"
@@ -20,7 +21,7 @@ tool() { "${dc[@]}" exec -T tool /ros_entrypoint.sh "$@"; }
 rogue() { docker exec ${as:+-u "$as"} "$name-$$-rogue" /ros_entrypoint.sh "$@"; }
 watch() { # start the watcher; in "origins" mode, learn first, from the same place, while the real node runs
   export POLICY=/lox/demo/policy.yaml
-  if [ "$mode" != names ]; then
+  if [ "$mode" != names ] && [ -z "${learnt:-}" ]; then
     export POLICY=/data/approved.yaml
     "${dc[@]}" run --rm -T watcher python3 -m lox_command_watch learn --robot sim-robot-01 --topic /cmd_vel \
       --motion-topic /odom --seconds 8 --out /data/proposed.yaml >/dev/null 2>&1
@@ -94,6 +95,38 @@ restarts() {
   watch; [ "$mode" = names ] || kill_real
   "${dc[@]}" run --rm -T -e ROS_SECURITY_ENCLAVE_OVERRIDE=/nav rogue python3 demo/loops.py "$1" 20 2> >(grep -v 'security directory' >&2)
 }
+# "started" mode: the real node is the service `controller`, as on a robot whose parts are containers.
+again() { "${dc[@]}" up -d controller; sleep 6; }
+swap() { # the controller's container is stopped, then the command given here takes the name and often its address
+  "${dc[@]}" up -d robot controller; watch
+  for _ in $(seq "$rounds"); do "${dc[@]}" kill controller; "$@"; again; done
+}
+service() { "${dc[@]}" run --rm -T rogue "${impostor[@]}"; }
+by_hand() { # the real program in a container of the same image, on the same network, but not started by compose
+  local from id; from=$(now)
+  id=$(docker run -d --init --network "lox-take-$name-$$_robot" --env-file "$out/$name.env" -v "$PWD/..:/lox:ro" -w /lox \
+    ${labels:+--label com.docker.compose.project=lox-take-$name-$$ --label com.docker.compose.service=controller} \
+    "$(docker inspect -f '{{.Config.Image}}' "$("${dc[@]}" ps -aq controller)")" python3 demo/controller.py)
+  sleep 3; docker stop -t 3 "$id" >/dev/null; docker rm "$id" >/dev/null # politely, so that its finding closes
+  printf '{"appeared": %s, "left": %s}\n' "$from" "$(now)"
+}
+env_file() { "${dc[@]}" exec -T controller env | grep -E '^(FASTDDS|PYTHON|RMW|ROS_LOG)' > "$out/$name.env"; }
+hand_swap() { "${dc[@]}" up -d robot controller; env_file; swap by_hand; }
+copy() { # beside the real node, in its own container, with its own program and arguments
+  "${dc[@]}" up -d robot controller; watch
+  for _ in $(seq "$rounds"); do
+    local from; from=$(now)
+    "${dc[@]}" exec -d controller /ros_entrypoint.sh python3 demo/controller.py; sleep 3
+    "${dc[@]}" exec -T controller pkill -n -f demo/controller.py
+    printf '{"appeared": %s, "left": %s}\n' "$from" "$(now)"; sleep 6
+  done
+}
+supervised() { # the program is restarted inside its container by the same parent each time
+  export CONTROLLER="python3 demo/loops.py $1 20 45"
+  "${dc[@]}" up -d robot controller; sleep 3; watch
+  until [ "$("${dc[@]}" logs --no-log-prefix controller | grep -c '"restart"')" = 20 ]; do sleep 2; done
+  sleep 33; "${dc[@]}" logs --no-log-prefix controller | grep '"restart"'
+}
 containers() { # every way a container comes back, with its address after each
   "${dc[@]}" up -d robot controller; watch
   step() {
@@ -127,6 +160,20 @@ if [ "$mode" = keys ]; then
   enclave=/nav run copied "$onehost $keys" takeover twin
   run clean "$onehost $keys" restarts clean
   run crash "$onehost $keys" restarts crash
+  finish
+fi
+if [ "$mode" = started ]; then
+  sight="$bridge -f sight.yaml"
+  run service1 "$sight" swap service
+  run service2 "$sight" swap service
+  learnt=no run unlisted "$sight" swap service
+  run hand "$sight" hand_swap
+  labels=1 run labels "$sight" hand_swap
+  run copy "$sight" copy
+  DOCKER_HOST_SEEN=unix:///none run nosocket "$sight" swap service
+  run containers "$sight" containers
+  run clean "$sight" supervised clean
+  run crash "$sight" supervised crash
   finish
 fi
 run lan1 "$lan" takeover rogue "${impostor[@]}"
