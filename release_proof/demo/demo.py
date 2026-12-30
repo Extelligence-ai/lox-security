@@ -41,16 +41,32 @@ def tool(expected, *args):
 
 def image(port, name):
     ref = f"127.0.0.1:{port}/{TAG}:{name}"
-    docker("build", "-q", "-t", ref, "-",
-           input=f'FROM {BASE}\nLABEL variant={name}-{TAG}\nENTRYPOINT ["/bin/sleep"]\nCMD ["600"]\n')
+    docker(
+        "build",
+        "-q",
+        "-t",
+        ref,
+        "-",
+        input=f'FROM {BASE}\nLABEL variant={name}-{TAG}\nENTRYPOINT ["/bin/sleep"]\nCMD ["600"]\n',
+    )
     docker("push", "-q", ref)
     refs = docker("image", "inspect", "-f", '{{join .RepoDigests "\\n"}}', ref).split()
     return ref, next(item for item in refs if TAG in item)
 
 
 def start(ref, model):
-    docker("run", "-d", "--name", TAG + "-app", "--label", "lox.demo=" + TAG, "--read-only",
-           "--mount", f"type=bind,src={model},dst=/opt/model,readonly", ref)
+    docker(
+        "run",
+        "-d",
+        "--name",
+        TAG + "-app",
+        "--label",
+        "lox.demo=" + TAG,
+        "--read-only",
+        "--mount",
+        f"type=bind,src={model},dst=/opt/model,readonly",
+        ref,
+    )
 
 
 def main():
@@ -61,8 +77,17 @@ def main():
         work = Path(work).resolve()
         try:
             step("Setup: local registry, an approved image and a different one")
-            docker("run", "-d", "--name", TAG + "-registry", "--network", "host",
-                   "-e", f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}", BASE)
+            docker(
+                "run",
+                "-d",
+                "--name",
+                TAG + "-registry",
+                "--network",
+                "host",
+                "-e",
+                f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}",
+                BASE,
+            )
             (tag, good), (other_tag, bad) = image(port, "good"), image(port, "other")
             tags = [tag, other_tag]
             model = work / "artifacts/policy.bin"
@@ -73,11 +98,40 @@ def main():
             step("Owner: create keys and sign the release")
             tool(0, "lox-sign", "keygen", "root")
             tool(0, "lox-sign", "keygen", "release")
-            tool(0, "lox-sign", "root", "--root-key", "root.pub.json", "--release-key", "release.pub.json",
-                 "--sign", "root.pem", "--out", "bundle")
-            tool(0, "lox-sign", "release", "--id", "pick-7", "--version", "1.4.0", "--sequence", "7",
-                 "--robot", "robot-1", "--container", "app=" + good, "--files", "artifacts",
-                 "--sign", "release.pem", "--out", "bundle")
+            tool(
+                0,
+                "lox-sign",
+                "root",
+                "--root-key",
+                "root.pub.json",
+                "--release-key",
+                "release.pub.json",
+                "--sign",
+                "root.pem",
+                "--out",
+                "bundle",
+            )
+            tool(
+                0,
+                "lox-sign",
+                "release",
+                "--id",
+                "pick-7",
+                "--version",
+                "1.4.0",
+                "--sequence",
+                "7",
+                "--robot",
+                "robot-1",
+                "--container",
+                "app=" + good,
+                "--files",
+                "artifacts",
+                "--sign",
+                "release.pem",
+                "--out",
+                "bundle",
+            )
 
             step("Robot: trust the owner's root, verify, accept, start, check")
             tool(0, "lox-verify", "init", "--state", "state", "--root", "bundle/1.root.json", "--robot", "robot-1")

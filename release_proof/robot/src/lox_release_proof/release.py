@@ -41,8 +41,7 @@ def _texts(value) -> bool:
 
 def safe_path(path: str) -> bool:
     """Only plain relative paths, so a release cannot point outside the artifact directory."""
-    return (path.isprintable() and "\\" not in path
-            and all(part not in ("", ".", "..") for part in path.split("/")))
+    return path.isprintable() and "\\" not in path and all(part not in ("", ".", "..") for part in path.split("/"))
 
 
 def parse(metadata: Metadata) -> Release:
@@ -51,8 +50,13 @@ def parse(metadata: Metadata) -> Release:
     if not isinstance(signed, Targets):
         raise ValueError("not a release")
     lox = signed.unrecognized_fields.get(FIELD)
-    if (not isinstance(lox, dict) or REQUIRED - set(lox) or set(lox) - REQUIRED - OPTIONAL
-            or set(signed.unrecognized_fields) != {FIELD} or signed.delegations):
+    if (
+        not isinstance(lox, dict)
+        or REQUIRED - set(lox)
+        or set(lox) - REQUIRED - OPTIONAL
+        or set(signed.unrecognized_fields) != {FIELD}
+        or signed.delegations
+    ):
         raise ValueError("unexpected or missing release fields")
     if lox["schema"] != SCHEMA:
         raise ValueError(f"unsupported schema {lox['schema']!r}")
@@ -68,11 +72,21 @@ def parse(metadata: Metadata) -> Release:
     if not isinstance(lox["containers"], list):
         raise ValueError("containers must be a list")
     for item in lox["containers"]:
-        if (not isinstance(item, dict) or set(item) - {"name", "image", "command"}
-                or not _text(item.get("name")) or not isinstance(item.get("image"), str)
-                or not IMAGE.fullmatch(item["image"])
-                or ("command" in item and not (isinstance(item["command"], list) and item["command"]
-                    and all(isinstance(arg, str) for arg in item["command"])))):
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"name", "image", "command"}
+            or not _text(item.get("name"))
+            or not isinstance(item.get("image"), str)
+            or not IMAGE.fullmatch(item["image"])
+            or (
+                "command" in item
+                and not (
+                    isinstance(item["command"], list)
+                    and item["command"]
+                    and all(isinstance(arg, str) for arg in item["command"])
+                )
+            )
+        ):
             raise ValueError("each container needs a name and an image pinned with @sha256")
     names = [item["name"] for item in lox["containers"]]
     if len(names) != len(set(names)):
@@ -84,5 +98,14 @@ def parse(metadata: Metadata) -> Release:
         files[path] = (target.length, target.hashes["sha256"])
     if not files and not lox["containers"]:
         raise ValueError("release lists no containers and no files")
-    return Release(lox["release_id"], lox["version"], signed.version, created, signed.expires,
-                   lox["robots"], lox["fleets"], lox["containers"], files)
+    return Release(
+        lox["release_id"],
+        lox["version"],
+        signed.version,
+        created,
+        signed.expires,
+        lox["robots"],
+        lox["fleets"],
+        lox["containers"],
+        files,
+    )

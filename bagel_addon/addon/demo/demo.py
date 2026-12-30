@@ -5,6 +5,7 @@
 Uses Docker (one private network, no published ports) and a temporary folder. Removes only what it created.
 Needs this repository's command_watch and release_proof.
 """
+
 import asyncio
 import base64
 import json
@@ -24,10 +25,25 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 WATCH_DEMO = REPO / "command_watch/robot/demo"
 PROJECT = f"lox-bagel-demo-{os.getpid()}"
-ENV = {**os.environ, "POLICY": "/lox/demo/policy.yaml", "SUBNET": os.environ.get("SUBNET", "10.213.8.0/28"),
-       "WATCH_DEMO": str(WATCH_DEMO), "ADDON_DEMO": str(HERE)}
-COMPOSE = ["docker", "compose", "-p", PROJECT, "--progress", "quiet", "-f", str(WATCH_DEMO / "compose.yaml"),
-           "-f", str(HERE / "recorder.yaml")]
+ENV = {
+    **os.environ,
+    "POLICY": "/lox/demo/policy.yaml",
+    "SUBNET": os.environ.get("SUBNET", "10.213.8.0/28"),
+    "WATCH_DEMO": str(WATCH_DEMO),
+    "ADDON_DEMO": str(HERE),
+}
+COMPOSE = [
+    "docker",
+    "compose",
+    "-p",
+    PROJECT,
+    "--progress",
+    "quiet",
+    "-f",
+    str(WATCH_DEMO / "compose.yaml"),
+    "-f",
+    str(HERE / "recorder.yaml"),
+]
 
 
 def say(text):
@@ -51,8 +67,9 @@ def wait_for(what, ready, seconds=40):
 
 def record_the_robot(lox, recordings):
     def file(name):
-        done = subprocess.run([*COMPOSE, "exec", "-T", "robot", "cat", f"/data/{name}"], env=ENV, capture_output=True,
-                              text=True)
+        done = subprocess.run(
+            [*COMPOSE, "exec", "-T", "robot", "cat", f"/data/{name}"], env=ENV, capture_output=True, text=True
+        )
         return done.stdout if done.returncode == 0 else ""
 
     try:
@@ -74,8 +91,9 @@ def record_the_robot(lox, recordings):
                 schema = writer.register_schema(line["type"], "ros2msg", line["definition"].encode())
                 channels[line["topic"]] = writer.register_channel(line["topic"], "cdr", schema)
             else:
-                writer.add_message(channels[line["topic"]], line["time_ns"], base64.b64decode(line["cdr"]),
-                                   line["time_ns"])
+                writer.add_message(
+                    channels[line["topic"]], line["time_ns"], base64.b64decode(line["cdr"]), line["time_ns"]
+                )
         writer.finish()
     print(f"recording: {len(lines) - 2} messages")
 
@@ -92,29 +110,70 @@ def release_proof(work):
 
     tool("lox-sign", "keygen", "root")
     tool("lox-sign", "keygen", "release")
-    tool("lox-sign", "root", "--root-key", "root.pub.json", "--release-key", "release.pub.json", "--sign", "root.pem",
-         "--out", "bundle")
-    tool("lox-sign", "release", "--id", "pick-7", "--version", "1.4.0", "--sequence", "7", "--robot", "sim-robot-01",
-         "--files", "models", "--sign", "release.pem", "--out", "bundle")
+    tool(
+        "lox-sign",
+        "root",
+        "--root-key",
+        "root.pub.json",
+        "--release-key",
+        "release.pub.json",
+        "--sign",
+        "root.pem",
+        "--out",
+        "bundle",
+    )
+    tool(
+        "lox-sign",
+        "release",
+        "--id",
+        "pick-7",
+        "--version",
+        "1.4.0",
+        "--sequence",
+        "7",
+        "--robot",
+        "sim-robot-01",
+        "--files",
+        "models",
+        "--sign",
+        "release.pem",
+        "--out",
+        "bundle",
+    )
     tool("lox-verify", "init", "--state", "state", "--root", "bundle/1.root.json", "--robot", "sim-robot-01")
     config = work / "state/robot.json"  # other containers on this computer are not the robot's: do not check them
     config.write_text(json.dumps({**json.loads(config.read_text()), "container_label": PROJECT}))
     tool("lox-verify", "verify", "bundle", "--state", "state", "--files", "models", "--accept")
-    return lambda: (work / "lox/release_check.txt").write_text(tool(
-        "lox-verify", "check", "--state", "state", "--files", "models", "--findings", "lox/findings.jsonl", ok=(0, 1)))
+    return lambda: (work / "lox/release_check.txt").write_text(
+        tool(
+            "lox-verify",
+            "check",
+            "--state",
+            "state",
+            "--files",
+            "models",
+            "--findings",
+            "lox/findings.jsonl",
+            ok=(0, 1),
+        )
+    )
 
 
 async def ask(work, check):
     server = StdioServerParameters(
-        command=str(Path(sys.executable).with_name("lox-bagel")), cwd=work,
+        command=str(Path(sys.executable).with_name("lox-bagel")),
+        cwd=work,
         env={**os.environ, "CACHE_DIRECTORY": str(work / "cache")},
-        args=["--lox-dir", str(work / "lox"), "--recordings", str(work / "recordings")])
+        args=["--lox-dir", str(work / "lox"), "--recordings", str(work / "recordings")],
+    )
     with open(work / "server.log", "w") as log:
         async with stdio_client(server, errlog=log) as streams, ClientSession(*streams) as session:
             hello = await session.initialize()
             names = [t.name for t in (await session.list_tools()).tools]
-            print(f"connected to {hello.serverInfo.name!r}: {len(names)} tools, of which "
-                  f"{', '.join(n for n in names if n.startswith('lox_'))}")
+            print(
+                f"connected to {hello.serverInfo.name!r}: {len(names)} tools, of which "
+                f"{', '.join(n for n in names if n.startswith('lox_'))}"
+            )
 
             async def call(tool, **args):
                 print(f"\n$ {tool}({json.dumps(args)[1:-1]})")
@@ -142,12 +201,19 @@ async def ask(work, check):
             say("What should I do about the first one?")
             for step in (await call("lox_next_steps", finding_id=one))["steps"]:
                 print(f"  - {step}")
-            wrong = [name for name, good in {
-                "the unapproved program was named": "/rogue" in who["answer"],
-                "it is a confirmed finding": who["command_findings"][0]["confidence"] == "high",
-                "it moved the robot": any(p["from_s"] < 3 and p["distance_m"] > 0.3 for p in motion["movement"]["periods"]),
-                "software approved, then not": [first["status"], second["status"]] == [
-                    "approved_at_last_check", "not_approved"]}.items() if not good]
+            wrong = [
+                name
+                for name, good in {
+                    "the unapproved program was named": "/rogue" in who["answer"],
+                    "it is a confirmed finding": who["command_findings"][0]["confidence"] == "high",
+                    "it moved the robot": any(
+                        p["from_s"] < 3 and p["distance_m"] > 0.3 for p in motion["movement"]["periods"]
+                    ),
+                    "software approved, then not": [first["status"], second["status"]]
+                    == ["approved_at_last_check", "not_approved"],
+                }.items()
+                if not good
+            ]
             if wrong:
                 sys.exit(f"DEMO FAILED: not true: {wrong}")
 

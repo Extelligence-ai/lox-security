@@ -22,12 +22,14 @@ LABEL = "lox.test." + TAG  # Unique, so parallel runs do not see each other
 
 
 def docker(*args, check=True, **kw):
-    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True, timeout=60,
-                          **kw).stdout.strip()
+    return subprocess.run(
+        ["docker", *args], check=check, capture_output=True, text=True, timeout=60, **kw
+    ).stdout.strip()
 
 
-available = shutil.which("docker") and subprocess.run(
-    ["docker", "image", "inspect", BASE], capture_output=True).returncode == 0
+available = (
+    shutil.which("docker") and subprocess.run(["docker", "image", "inspect", BASE], capture_output=True).returncode == 0
+)
 pytestmark = pytest.mark.skipif(not available, reason=f"needs Docker with {BASE} present")
 
 
@@ -35,18 +37,35 @@ pytestmark = pytest.mark.skipif(not available, reason=f"needs Docker with {BASE}
 def images():
     # On the engine's own loopback, which is inside the VM on Docker Desktop. Exposed nowhere else.
     port = random.randint(20000, 60000)
-    docker("run", "-d", "--name", TAG + "-registry", "--network", "host",
-           "-e", f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}", "registry:2")
+    docker(
+        "run",
+        "-d",
+        "--name",
+        TAG + "-registry",
+        "--network",
+        "host",
+        "-e",
+        f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}",
+        "registry:2",
+    )
     made = []
     try:
         for name in ("good", "bad"):
             ref = f"127.0.0.1:{port}/{TAG}:{name}"
-            docker("build", "-q", "-t", ref, "-", input=(
-                f'FROM {BASE}\nLABEL variant={name}-{TAG}\nENTRYPOINT ["/bin/sh","-c"]\nCMD ["sleep 600"]\n'))
+            docker(
+                "build",
+                "-q",
+                "-t",
+                ref,
+                "-",
+                input=(f'FROM {BASE}\nLABEL variant={name}-{TAG}\nENTRYPOINT ["/bin/sh","-c"]\nCMD ["sleep 600"]\n'),
+            )
             made.append(ref)
             docker("push", "-q", ref)
-        yield [next(d for d in docker("image", "inspect", "-f", '{{join .RepoDigests "\\n"}}', ref).split()
-                    if TAG in d) for ref in made]
+        yield [
+            next(d for d in docker("image", "inspect", "-f", '{{join .RepoDigests "\\n"}}', ref).split() if TAG in d)
+            for ref in made
+        ]
     finally:
         names = docker("ps", "-aq", "--filter", f"name={TAG}", check=False).split()
         docker("rm", "-f", "-v", *names, check=False)
@@ -63,6 +82,7 @@ def start(images):
         names.append(name)
         docker(*verb, "--name", name, "--label", f"{LABEL}={TAG}", *args, image, *command)
         return name
+
     yield go
     if names:
         docker("rm", "-f", "-v", *names, check=False)

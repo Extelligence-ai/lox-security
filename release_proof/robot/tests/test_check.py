@@ -17,6 +17,7 @@ def running(robot, owner, bundle, files, artifacts):
 
     def go(*containers, now=NOW):
         return check(robot, artifacts, engine=FakeEngine(containers), now=now)
+
     return go
 
 
@@ -67,8 +68,9 @@ def test_second_copy_of_an_approved_container(running):
 
 def test_one_image_with_two_signed_commands(robot, owner, bundle, files, artifacts):
     both = [{**APP, "name": "lidar", "command": ["/app", "lidar"]}, {**APP, "name": "arm", "command": ["/app", "arm"]}]
-    assert verify(robot, bundle(owner.release(files, containers=both)), None,
-                  manifest_only=True, accept=True, now=NOW).ok
+    assert verify(
+        robot, bundle(owner.release(files, containers=both)), None, manifest_only=True, accept=True, now=NOW
+    ).ok
     arm, lidar = container("x", command=["/app", "arm"]), container("y", command=["/app", "lidar"])
     go = lambda *c: codes(check(robot, artifacts, engine=FakeEngine(c), now=NOW))  # noqa: E731
     assert go(arm, lidar) == []
@@ -93,8 +95,7 @@ def test_edited_stored_release_is_caught(running, robot):
 
 def test_key_revoked_after_acceptance(running, robot, owner, bundle, files):
     new = CryptoSigner.generate_ed25519()
-    verify(robot, bundle(owner.release(files), owner.make_root([new], version=2)), None,
-           manifest_only=True, now=NOW)
+    verify(robot, bundle(owner.release(files), owner.make_root([new], version=2)), None, manifest_only=True, now=NOW)
     assert codes(running(container())) == ["key-revoked"]
 
 
@@ -102,13 +103,26 @@ def test_engine_down_is_a_finding(running, robot, artifacts):
     class Down:
         def containers(self, label):
             raise RuntimeError("docker ps failed")
+
     result = check(robot, artifacts, engine=Down(), now=NOW)
     assert not result.ok and codes(result) == ["engine-unavailable"]
 
 
 def test_finding_format(running):
     finding = running(container(image=IMAGE_B)).findings[0]
-    assert set(finding) == {"schema", "time", "check", "severity", "code", "subject", "expected",
-                            "observed", "message", "robot_id", "release_id", "sequence"}
+    assert set(finding) == {
+        "schema",
+        "time",
+        "check",
+        "severity",
+        "code",
+        "subject",
+        "expected",
+        "observed",
+        "message",
+        "robot_id",
+        "release_id",
+        "sequence",
+    }
     assert finding["schema"] == "lox.finding.v1" and finding["check"] == "running"
     assert finding["release_id"] == "rel-1" and json.dumps(finding)

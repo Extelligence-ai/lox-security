@@ -94,7 +94,16 @@ def init(path, root: bytes, robot_id: str, fleets: list) -> Store:
     if store.state_path.exists() or store.config_path.exists():
         raise FileExistsError(f"{path} is already initialised")
     _write(store.config_path, {"robot_id": robot_id, "fleets": list(fleets)})
-    _write(store.state_path, {"schema": SCHEMA, "roots": [metadata.to_dict()], "accepted": None,
-                              "sequence": 0, "signed_sha256": None, "signed_time": None,
-                              "last_seen": None})
+    _write(
+        store.state_path,
+        {
+            "schema": SCHEMA,
+            "roots": [metadata.to_dict()],
+            "accepted": None,
+            "sequence": 0,
+            "signed_sha256": None,
+            "signed_time": None,
+            "last_seen": None,
+        },
+    )
     return store

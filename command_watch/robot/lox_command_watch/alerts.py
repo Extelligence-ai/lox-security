@@ -3,6 +3,7 @@
 The watcher only ever puts a finding in a bounded queue; a thread does the sending. The address is a secret (a Slack
 webhook address is a password), so no text made here contains it, any part of it, or an exception's own words.
 """
+
 from __future__ import annotations
 
 import http.client
@@ -82,8 +83,9 @@ def _this_machine(host):
 
 
 class Alerts:
-    def __init__(self, address, style=None, events=("opened", "motion"), broken=None,
-                 timeout=5.0, waits=(1.0, 5.0), size=100):
+    def __init__(
+        self, address, style=None, events=("opened", "motion"), broken=None, timeout=5.0, waits=(1.0, 5.0), size=100
+    ):
         """``waits`` are the pauses before each retry, so its length is the number of retries."""
         self.events, self.timeout, self.waits, self.broken = events, timeout, waits, broken
         self.lock, self.queue = threading.Lock(), queue.Queue(size)
@@ -125,8 +127,12 @@ class Alerts:
             return {"state": "off"}
         state = "failing" if self.problem() else "working" if self.delivered else "ready"  # ready: none sent yet
         with self.lock:
-            return {"state": state, "delivered": self.delivered, "undelivered": self.undelivered,
-                    "waiting": self.pending}
+            return {
+                "state": state,
+                "delivered": self.delivered,
+                "undelivered": self.undelivered,
+                "waiting": self.pending,
+            }
 
     def close(self, seconds):
         """Give waiting alerts a last chance. Returns how many are still waiting."""
@@ -169,12 +175,17 @@ class Alerts:
         try:
             if self._tls:
                 connection = http.client.HTTPSConnection(
-                    url.hostname, url.port, timeout=self.timeout, context=self._tls)
+                    url.hostname, url.port, timeout=self.timeout, context=self._tls
+                )
             else:
                 connection = http.client.HTTPConnection(url.hostname, url.port, timeout=self.timeout)
             timer.start()
-            connection.request("POST", (url.path or "/") + (f"?{url.query}" if url.query else ""), body, {
-                "Content-Type": "application/json", "User-Agent": "lox-command-watch", "Connection": "close"})
+            connection.request(
+                "POST",
+                (url.path or "/") + (f"?{url.query}" if url.query else ""),
+                body,
+                {"Content-Type": "application/json", "User-Agent": "lox-command-watch", "Connection": "close"},
+            )
             answer = connection.getresponse()  # http.client never follows redirects
             code, asked = answer.status, answer.getheader("Retry-After") or ""
             if cut.is_set():
@@ -194,9 +205,13 @@ class Alerts:
 
 
 def _why(exc):
-    for kind, words in ((socket.timeout, "timed out"), (ssl.SSLCertVerificationError, "the certificate is not trusted"),
-                        (ssl.SSLError, "no secure connection"), (socket.gaierror, "the address cannot be looked up"),
-                        (ConnectionRefusedError, "connection refused")):
+    for kind, words in (
+        (socket.timeout, "timed out"),
+        (ssl.SSLCertVerificationError, "the certificate is not trusted"),
+        (ssl.SSLError, "no secure connection"),
+        (socket.gaierror, "the address cannot be looked up"),
+        (ConnectionRefusedError, "connection refused"),
+    ):
         if isinstance(exc, kind):
             return words
     return f"connection failed ({type(exc).__name__})"

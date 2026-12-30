@@ -1,4 +1,5 @@
 """Stand-in for Slack, on this machine only: alert_receiver.py ok|hang OUTPUT_FILE"""
+
 import http.server
 import sys
 import time

@@ -17,14 +17,26 @@ def test_good_policy():
     assert p.motion_topic == "/odom" and p.settings["restart_grace_s"] == 30.0
 
 
-@pytest.mark.parametrize("change", [
-    {"approved_by": ""}, {"approved_by": None}, {"approved_by": "  "}, {"robot": ""}, {"topics": {}},
-    {"topics": {"cmd_vel": []}}, {"topics": {"/cmd_vel": [{"node": "collision_monitor"}]}},
-    {"topics": {"/cmd_vel": [{"node": "/a", "count": 0}]}}, {"topics": {"/cmd_vel": [{"node": "/a", "cout": 2}]}},
-    {"topics": {"/cmd_vel": [{"node": "/a"}, {"node": "/a"}]}}, {"tpoics": {}},
-    {"settings": {"restart_grace_s": -1}}, {"settings": {"restart_grace_s": float("nan")}},
-    {"settings": {"nope": 1}}, {"motion": {"topic": "odom"}},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"approved_by": ""},
+        {"approved_by": None},
+        {"approved_by": "  "},
+        {"robot": ""},
+        {"topics": {}},
+        {"topics": {"cmd_vel": []}},
+        {"topics": {"/cmd_vel": [{"node": "collision_monitor"}]}},
+        {"topics": {"/cmd_vel": [{"node": "/a", "count": 0}]}},
+        {"topics": {"/cmd_vel": [{"node": "/a", "cout": 2}]}},
+        {"topics": {"/cmd_vel": [{"node": "/a"}, {"node": "/a"}]}},
+        {"tpoics": {}},
+        {"settings": {"restart_grace_s": -1}},
+        {"settings": {"restart_grace_s": float("nan")}},
+        {"settings": {"nope": 1}},
+        {"motion": {"topic": "odom"}},
+    ],
+)
 def test_bad_policy_is_refused(change):
     with pytest.raises(PolicyError):
         parse_policy({**GOOD, **change})

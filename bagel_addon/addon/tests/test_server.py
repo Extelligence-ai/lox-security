@@ -1,4 +1,5 @@
 """The real server, over Bagel's own tool protocol."""
+
 import asyncio
 import os
 import socket
@@ -19,8 +20,9 @@ SLOW = 180  # seconds to start on a busy machine
 
 def test_tools_over_stdio(lox, recordings):
     async def talk():
-        server = StdioServerParameters(command=COMMAND, env=dict(os.environ),
-                                       args=["--lox-dir", str(lox), "--recordings", str(recordings)])
+        server = StdioServerParameters(
+            command=COMMAND, env=dict(os.environ), args=["--lox-dir", str(lox), "--recordings", str(recordings)]
+        )
         async with stdio_client(server) as streams, ClientSession(*streams) as session:
             await session.initialize()
             tools = {t.name: t for t in (await session.list_tools()).tools}
@@ -52,8 +54,12 @@ def test_http_is_local_only_whatever_the_environment_says(lox):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = subprocess.Popen([COMMAND, "--lox-dir", str(lox), "--transport", "both", "--port", str(port)],
-                              env={**os.environ, "MCP_SERVER_HOST": "0.0.0.0"}, stderr=subprocess.PIPE, text=True)
+    server = subprocess.Popen(
+        [COMMAND, "--lox-dir", str(lox), "--transport", "both", "--port", str(port)],
+        env={**os.environ, "MCP_SERVER_HOST": "0.0.0.0"},
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
         for line in server.stderr:
             if "Uvicorn running on" in line:
@@ -76,14 +82,19 @@ def test_http_is_local_only_whatever_the_environment_says(lox):
 
 
 def test_check_says_what_is_there(lox, recordings):
-    done = subprocess.run([COMMAND, "--lox-dir", str(lox), "--recordings", str(recordings), "--check"],
-                          capture_output=True, text=True, timeout=SLOW)
+    done = subprocess.run(
+        [COMMAND, "--lox-dir", str(lox), "--recordings", str(recordings), "--check"],
+        capture_output=True,
+        text=True,
+        timeout=SLOW,
+    )
     assert done.stdout == "Ready. Lox folder: events.jsonl, status.json. Recordings: 1.\n"
 
 
 @pytest.mark.parametrize("args", [[], ["--lox-dir", "/does/not/exist"], ["--lox-dir", ".", "--host", "0.0.0.0"]])
 def test_wrong_usage(args):
     from lox_bagel.cli import _parser
+
     with pytest.raises(SystemExit) as stop:
         _parser().parse_args(args)
     assert stop.value.code == 2

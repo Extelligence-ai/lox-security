@@ -23,17 +23,25 @@ class Result:
         return not any(finding["severity"] == "error" for finding in self.findings)
 
     def add(self, code, message, subject="release", expected=None, observed=None, severity="error"):
-        self.findings.append({
-            "schema": "lox.finding.v1", "time": self.now.strftime(TIME), "check": self.check,
-            "severity": severity, "code": code, "subject": subject, "expected": expected,
-            "observed": observed, "message": message, "robot_id": self.robot_id,
-            "release_id": self.release and self.release.release_id,
-            "sequence": self.release and self.release.sequence,
-        })
+        self.findings.append(
+            {
+                "schema": "lox.finding.v1",
+                "time": self.now.strftime(TIME),
+                "check": self.check,
+                "severity": severity,
+                "code": code,
+                "subject": subject,
+                "expected": expected,
+                "observed": observed,
+                "message": message,
+                "robot_id": self.robot_id,
+                "release_id": self.release and self.release.release_id,
+                "sequence": self.release and self.release.sequence,
+            }
+        )
 
     def add_problem(self, problem, severity="error"):
-        self.add(problem.code, problem.message, problem.subject, problem.expected,
-                 problem.observed, severity)
+        self.add(problem.code, problem.message, problem.subject, problem.expected, problem.observed, severity)
 
     def add_differences(self, differences):
         for code, subject, expected, observed, message in differences:
@@ -58,8 +66,9 @@ def _files(result: Result, source) -> None:
         result.add("files-unreadable", f"Could not check the files: {error}", "files")
 
 
-def verify(store: Store, bundle, artifacts, *, manifest_only=False, accept=False, candidate=None,
-           engine=None, now=None) -> Result:
+def verify(
+    store: Store, bundle, artifacts, *, manifest_only=False, accept=False, candidate=None, engine=None, now=None
+) -> Result:
     """Decide whether a delivered release may be used. accept=True records it when it passes."""
     result = Result("verify", now or datetime.now(timezone.utc))
     engine = engine or content.Docker()
@@ -81,20 +90,27 @@ def verify(store: Store, bundle, artifacts, *, manifest_only=False, accept=False
             try:
                 for item in result.release.containers:
                     if not engine.has_image(item["image"]):
-                        result.add("image-missing", "The approved image is not on this robot.",
-                                   item["name"], item["image"])
+                        result.add(
+                            "image-missing", "The approved image is not on this robot.", item["name"], item["image"]
+                        )
                 if candidate:
-                    result.add_differences(content.compare_containers(
-                        [engine.container(candidate)], result.release.containers, require_all=False))
+                    result.add_differences(
+                        content.compare_containers(
+                            [engine.container(candidate)], result.release.containers, require_all=False
+                        )
+                    )
             except RuntimeError as error:
                 result.add("engine-unavailable", f"Could not check the containers: {error}", "containers")
         if accept and result.ok:
             with store.transaction() as state:
                 trust.check_signature(trust.roots(state), metadata)  # State may have moved meanwhile.
                 trust.check_floor(state, metadata)
-                state.update(accepted=metadata.to_dict(), sequence=metadata.signed.version,
-                             signed_sha256=trust.signed_digest(metadata),
-                             signed_time=result.release.created.strftime(TIME))
+                state.update(
+                    accepted=metadata.to_dict(),
+                    sequence=metadata.signed.version,
+                    signed_sha256=trust.signed_digest(metadata),
+                    signed_time=result.release.created.strftime(TIME),
+                )
     except StateError as error:
         result.add("state-invalid", str(error), "state")
     except trust.Problem as problem:

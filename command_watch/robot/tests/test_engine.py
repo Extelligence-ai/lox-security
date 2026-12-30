@@ -1,4 +1,5 @@
 """The watcher's decisions, with time and the ROS graph supplied by the test."""
+
 from lox_command_watch.engine import Endpoint, Engine
 from lox_command_watch.policy import parse_policy
 
@@ -9,9 +10,18 @@ class Sim:
     """Polls every 0.1 s, with odometry, until told otherwise."""
 
     def __init__(self, count=1, **settings):
-        self.e = Engine(parse_policy({
-            "robot": "r1", "approved_by": "Sam", "topics": {"/cmd_vel": [{"node": OK, "count": count}]},
-            "motion": {"topic": "/odom"}, "settings": settings}), wall=lambda t: t)
+        self.e = Engine(
+            parse_policy(
+                {
+                    "robot": "r1",
+                    "approved_by": "Sam",
+                    "topics": {"/cmd_vel": [{"node": OK, "count": count}]},
+                    "motion": {"topic": "/odom"},
+                    "settings": settings,
+                }
+            ),
+            wall=lambda t: t,
+        )
         self.t, self.pubs, self.subs, self.speed, self.out = 100.0, {"ok1": OK}, 1, 0.0, []
 
     def run(self, seconds):
@@ -53,7 +63,11 @@ def test_rogue_raises_one_complete_finding_then_closes():
     assert events(found) == [("opened", "unapproved_publisher")]
     f = found[0]
     assert (f["robot"], f["topic"], f["publisher"]["node"], f["publisher"]["namespace"]) == (
-        "r1", "/cmd_vel", "rogue", "/ns")
+        "r1",
+        "/cmd_vel",
+        "rogue",
+        "/ns",
+    )
     assert f["publisher"]["endpoints"][0]["id"] == "bad"
     assert f["motion"]["result"] == "not_seen" and f["approved_present"] == [OK]
     assert "caused" not in f["message"]
@@ -258,14 +272,19 @@ def test_unnamed_publisher_that_leaves_beside_every_approved_one_is_a_finding():
     del s.pubs["fast"]
     out = s.run(10)
     assert [(x["kind"], x["event"], x["rule"]) for x in out] == [
-        ("finding", "opened", "unidentified_publisher"), ("finding", "closed", "unidentified_publisher")]
+        ("finding", "opened", "unidentified_publisher"),
+        ("finding", "closed", "unidentified_publisher"),
+    ]
     assert out[0]["publisher"]["endpoints"][0]["id"] == "fast" and out[0]["approved_present"] == [OK]
     assert [x["confidence"] for x in out] == ["low", "low"]
-    why = ("it could be a stranger that left within about a second, or an approved node's replacement that died right "
-           "after a crash; no motion seen")
+    why = (
+        "it could be a stranger that left within about a second, or an approved node's replacement that died right "
+        "after a crash; no motion seen"
+    )
     assert [x["message"] for x in out] == [
         f"r1: LOW CONFIDENCE: a publisher on /cmd_vel left before saying which node it is; {why}",
-        f"r1: LOW CONFIDENCE: a publisher on /cmd_vel left before saying which node it is (report closed); {why}"]
+        f"r1: LOW CONFIDENCE: a publisher on /cmd_vel left before saying which node it is (report closed); {why}",
+    ]
 
 
 def test_every_other_finding_has_high_confidence():
@@ -276,7 +295,10 @@ def test_every_other_finding_has_high_confidence():
     s.pubs = {"ok1": OK}
     out += s.run(10)
     assert {(x["rule"], x["confidence"]) for x in out} == {
-        ("unapproved_publisher", "high"), ("unidentified_publisher", "high"), ("duplicate_approved_name", "high")}
+        ("unapproved_publisher", "high"),
+        ("unidentified_publisher", "high"),
+        ("duplicate_approved_name", "high"),
+    }
     assert len(out) == 6 and not any("CONFIDENCE" in x["message"] for x in out)
 
 
@@ -313,7 +335,9 @@ def test_known_false_alarm_when_a_crashed_nodes_new_copy_dies_unnamed_has_low_co
     del s.pubs["ok1"]  # the lease of the killed one ends
     out += s.run(40)
     assert [(x["kind"], x["event"], x["rule"], x["confidence"]) for x in out] == [
-        ("finding", "opened", "unidentified_publisher", "low"), ("finding", "closed", "unidentified_publisher", "low")]
+        ("finding", "opened", "unidentified_publisher", "low"),
+        ("finding", "closed", "unidentified_publisher", "low"),
+    ]
     assert "an approved node's replacement that died right after a crash" in out[0]["message"]
 
 

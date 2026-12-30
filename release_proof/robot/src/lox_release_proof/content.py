@@ -32,6 +32,7 @@ def list_directory(root: Path, wanted: dict | None = None):
 
     With wanted, only files of the expected size are hashed; the rest get sha256 None.
     """
+
     def fail(error):
         raise error
 
@@ -51,8 +52,9 @@ def list_directory(root: Path, wanted: dict | None = None):
 
 
 def _container(source: ContainerPath, wanted: dict):
-    process = subprocess.Popen(["docker", "cp", f"{source.container}:{source.path}/.", "-"],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        ["docker", "cp", f"{source.container}:{source.path}/.", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
     try:
         with tarfile.open(fileobj=process.stdout, mode="r|", bufsize=CHUNK) as archive:
             for member in archive:
@@ -81,16 +83,31 @@ def compare_files(source, wanted: dict):
     for path, size, sha in listing(source, wanted):
         seen.add(path)
         if size is None:
-            yield ("file-not-regular", path, "regular file", "link or special file",
-                   "Links and special files are not allowed among approved files.")
+            yield (
+                "file-not-regular",
+                path,
+                "regular file",
+                "link or special file",
+                "Links and special files are not allowed among approved files.",
+            )
         elif path not in wanted:
             yield "file-unexpected", path, None, f"{size} bytes", "This file is not in the release."
         elif size != wanted[path][0]:
-            yield ("file-altered", path, f"{wanted[path][0]} bytes", f"{size} bytes",
-                   "The file is not the approved size.")
+            yield (
+                "file-altered",
+                path,
+                f"{wanted[path][0]} bytes",
+                f"{size} bytes",
+                "The file is not the approved size.",
+            )
         elif sha != wanted[path][1]:
-            yield ("file-altered", path, "sha256:" + wanted[path][1], "sha256:" + sha,
-                   "The file content is not what was approved.")
+            yield (
+                "file-altered",
+                path,
+                "sha256:" + wanted[path][1],
+                "sha256:" + sha,
+                "The file content is not what was approved.",
+            )
     for path in sorted(set(wanted) - seen):
         yield "file-missing", path, "sha256:" + wanted[path][1], None, "An approved file is missing."
 
@@ -148,14 +165,16 @@ class Docker:
         for info in found:
             image = images.get(info["Image"], {})
             config = image.get("Config") or {}
-            described.append({
-                "name": info["Name"].lstrip("/"),
-                "image": info["Config"]["Image"],
-                "digests": [ref.split("@")[1] for ref in image.get("RepoDigests") or []],
-                "command": [info["Path"], *info["Args"]],
-                "image_command": [*(config.get("Entrypoint") or []), *(config.get("Cmd") or [])],
-                "labels": info["Config"].get("Labels") or {},
-            })
+            described.append(
+                {
+                    "name": info["Name"].lstrip("/"),
+                    "image": info["Config"]["Image"],
+                    "digests": [ref.split("@")[1] for ref in image.get("RepoDigests") or []],
+                    "command": [info["Path"], *info["Args"]],
+                    "image_command": [*(config.get("Entrypoint") or []), *(config.get("Cmd") or [])],
+                    "labels": info["Config"].get("Labels") or {},
+                }
+            )
         return described
 
 
@@ -167,8 +186,15 @@ def compare_containers(running: list, approved: list, *, require_all: bool = Tru
     """Match running containers one-to-one with approved entries; yield every difference."""
     waiting, unmatched = list(approved), []
     for container in running:
-        entry = next((e for e in waiting if e["image"].split("@")[1] in container["digests"]
-                      and _wanted_command(e, container) == container["command"]), None)
+        entry = next(
+            (
+                e
+                for e in waiting
+                if e["image"].split("@")[1] in container["digests"]
+                and _wanted_command(e, container) == container["command"]
+            ),
+            None,
+        )
         if entry:
             waiting.remove(entry)
         else:
@@ -178,16 +204,36 @@ def compare_containers(running: list, approved: list, *, require_all: bool = Tru
         entry = next((e for e in same if e in waiting), None)
         observed = container["digests"] or container["image"]
         if not same:
-            yield ("container-not-approved", container["name"], None, observed,
-                   "This container's image is not in the approved release.")
+            yield (
+                "container-not-approved",
+                container["name"],
+                None,
+                observed,
+                "This container's image is not in the approved release.",
+            )
         elif entry:
             waiting.remove(entry)
-            yield ("container-command-changed", container["name"], _wanted_command(entry, container),
-                   container["command"], "Approved image, but started with a different command.")
+            yield (
+                "container-command-changed",
+                container["name"],
+                _wanted_command(entry, container),
+                container["command"],
+                "Approved image, but started with a different command.",
+            )
         else:
-            yield ("container-duplicate", container["name"], None, observed,
-                   "More copies of this approved image are running than the release lists.")
+            yield (
+                "container-duplicate",
+                container["name"],
+                None,
+                observed,
+                "More copies of this approved image are running than the release lists.",
+            )
     if require_all:
         for entry in waiting:
-            yield ("container-not-running", entry["name"], entry["image"], None,
-                   "An approved container is not running.")
+            yield (
+                "container-not-running",
+                entry["name"],
+                entry["image"],
+                None,
+                "An approved container is not running.",
+            )

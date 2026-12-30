@@ -104,13 +104,22 @@ def check_signature(chain: list, metadata: Metadata) -> None:
     if (claimed & allowed) - set(result.signed):
         raise Problem("release-altered", "The signature does not match: the release was changed after signing.")
     if result.signed:
-        raise Problem("signatures-missing", "The release needs more signatures.",
-                      expected=result.threshold, observed=len(result.signed))
+        raise Problem(
+            "signatures-missing",
+            "The release needs more signatures.",
+            expected=result.threshold,
+            observed=len(result.signed),
+        )
     if claimed & earlier:
-        raise Problem("key-revoked", "The release is signed by a key the owner has revoked.",
-                      observed=sorted(claimed & earlier))
-    raise Problem("key-unknown", "The release is not signed by a key this robot trusts.",
-                  expected=sorted(allowed), observed=sorted(claimed))
+        raise Problem(
+            "key-revoked", "The release is signed by a key the owner has revoked.", observed=sorted(claimed & earlier)
+        )
+    raise Problem(
+        "key-unknown",
+        "The release is not signed by a key this robot trusts.",
+        expected=sorted(allowed),
+        observed=sorted(claimed),
+    )
 
 
 def _time(value):
@@ -129,11 +138,16 @@ def signed_digest(metadata: Metadata) -> str:
 def check_floor(state: dict, metadata: Metadata) -> None:
     sequence = metadata.signed.version
     if sequence < state["sequence"]:
-        raise Problem("release-rollback", "This release is older than one this robot already accepted.",
-                      expected=f">= {state['sequence']}", observed=sequence)
+        raise Problem(
+            "release-rollback",
+            "This release is older than one this robot already accepted.",
+            expected=f">= {state['sequence']}",
+            observed=sequence,
+        )
     if sequence == state["sequence"] and state["signed_sha256"] not in (None, signed_digest(metadata)):
-        raise Problem("release-conflict", "A different release with this sequence was already accepted.",
-                      observed=sequence)
+        raise Problem(
+            "release-conflict", "A different release with this sequence was already accepted.", observed=sequence
+        )
 
 
 def judge(state: dict, config: dict, metadata: Metadata, now: datetime):
@@ -151,24 +165,39 @@ def judge(state: dict, config: dict, metadata: Metadata, now: datetime):
 
     floor = max(filter(None, [release.created, _time(state["signed_time"]), _time(state["last_seen"])]))
     if now < floor - CLOCK_SKEW:
-        add("clock-untrusted", "The robot clock is behind a time already proven to have passed, "
-            "so expiry was judged from that time.", "clock",
-            f">= {floor.strftime(contract.TIME)}", now.strftime(contract.TIME))
+        add(
+            "clock-untrusted",
+            "The robot clock is behind a time already proven to have passed, so expiry was judged from that time.",
+            "clock",
+            f">= {floor.strftime(contract.TIME)}",
+            now.strftime(contract.TIME),
+        )
     moment = max(now, floor)
     root = chain[-1].signed
     if moment >= root.expires:
-        add("root-expired", "The trusted root keys have expired; deliver a newer root file.", "root",
-            f"before {root.expires.strftime(contract.TIME)}", moment.strftime(contract.TIME))
+        add(
+            "root-expired",
+            "The trusted root keys have expired; deliver a newer root file.",
+            "root",
+            f"before {root.expires.strftime(contract.TIME)}",
+            moment.strftime(contract.TIME),
+        )
     if config["robot_id"] not in release.robots and not set(config["fleets"]) & set(release.fleets):
-        add("wrong-target", "This release is not for this robot.",
+        add(
+            "wrong-target",
+            "This release is not for this robot.",
             expected={"robots": release.robots, "fleets": release.fleets},
-            observed={"robot_id": config["robot_id"], "fleets": config["fleets"]})
+            observed={"robot_id": config["robot_id"], "fleets": config["fleets"]},
+        )
     try:
         check_floor(state, metadata)
     except Problem as problem:
         problems.append(problem)
     if moment >= release.expires:
-        add("release-expired", "The release has expired.",
+        add(
+            "release-expired",
+            "The release has expired.",
             expected=f"before {release.expires.strftime(contract.TIME)}",
-            observed=moment.strftime(contract.TIME))
+            observed=moment.strftime(contract.TIME),
+        )
     return release, problems
