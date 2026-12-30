@@ -33,3 +33,4 @@ jobs:
         with: {persist-credentials: false}
       - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
       - run: '"$(go env GOPATH)/bin/actionlint" -color'
+      - run: scripts/check_tree.sh

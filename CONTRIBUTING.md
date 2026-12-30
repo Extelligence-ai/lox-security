@@ -59,6 +59,7 @@ of Release Proof need `docker pull registry:2` first, or they skip themselves. I
 uv run ruff check
 uv run ruff format --check
 actionlint
+scripts/check_tree.sh
 ```
 
 **Checks on a pull request:**
@@ -67,7 +68,7 @@ actionlint
 |---|---|
 | `quality-gate` | Passes only if all tests, demos and package builds in `ci.yaml` pass |
 | `ruff` | Lint and format of the Python code |
-| `workflows` | actionlint |
+| `workflows` | actionlint, and `scripts/check_tree.sh`: no keys, no paths of somebody's home folder, licence copies the same |
 | `pip-audit` | Fails if the change adds a dependency version with a published security advisory |
 
 ## Releases (maintainers)
