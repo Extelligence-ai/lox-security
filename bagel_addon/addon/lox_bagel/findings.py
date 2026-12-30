@@ -1,4 +1,4 @@
-"""Reads what Lox wrote in its folder. Only four fixed file names, never a path from the caller."""
+"""Reads what Lox wrote in its folder. Only five fixed file names, never a path from the caller."""
 
 from __future__ import annotations
 
@@ -15,8 +15,10 @@ from time import strptime
 from .text import number
 
 COMMAND_LOG, COMMAND_STATUS = "events.jsonl", "status.json"
-RELEASE_LOG, RELEASE_CHECK = "findings.jsonl", "release_check.txt"
-FILES = (COMMAND_LOG, COMMAND_STATUS, RELEASE_LOG, RELEASE_CHECK)
+RELEASE_LOG, RELEASE_CHECK = "findings.jsonl", "release_check.json"
+RELEASE_TEXT = "release_check.txt"  # from lox-verify 0.1.0, which has no --json; read only without RELEASE_CHECK
+FILES = (COMMAND_LOG, COMMAND_STATUS, RELEASE_LOG, RELEASE_CHECK, RELEASE_TEXT)
+RESULT_SCHEMA = "lox.check_result.v1"
 MAX_BYTES = 16 * 1024 * 1024  # read from the end of a log; the answer says when older lines were left out
 STATUS_MAX_AGE_S = 5.0  # the watcher rewrites its status every second
 _ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -205,6 +207,39 @@ def _utc(value) -> float | None:
         return None
 
 
+def _result(folder):
+    """(PASS or FAIL or None, release, scope, when checked, notes)."""
+    text, written, notes = _read(folder, RELEASE_CHECK)
+    if text is None and not os.path.lexists(folder / RELEASE_CHECK) and (folder / RELEASE_TEXT).exists():
+        text, written, notes = _read(folder, RELEASE_TEXT)
+        match = _RESULT.match((text or "").split("\n")[0])
+        if match:
+            return match[1], match[2], match[3], written, notes
+        name = RELEASE_TEXT
+    else:
+        name = RELEASE_CHECK
+        try:
+            got = _dict(json.loads(text or ""))
+        except (ValueError, RecursionError):
+            got = {}
+        at = _utc(got.get("time"))
+        if got and got.get("schema") != RESULT_SCHEMA:
+            return None, None, None, None, [*notes, f"{name} was written by another version of lox-verify"]
+        if got and got.get("check") != "running":
+            return None, None, None, None, [*notes, f"{name} is about a delivered release, not of the running software"]
+        if at is not None and got.get("result") in ("pass", "fail"):
+            release = scope = None
+            if got.get("release_id") is not None:
+                release = f"{got['release_id']} (version {got.get('release_version')}, sequence {got.get('sequence')})"
+                scope = f"{got.get('files')} files, {got.get('containers')} containers"
+                if got.get("skipped_containers"):
+                    scope += f", {got['skipped_containers']} running containers out of scope"
+            return got["result"].upper(), release, scope or "content not checked", at, notes
+    if text is not None:
+        notes.append(f"{name} holds no result: the last check did not finish, or is running now")
+    return None, None, None, None, notes
+
+
 def release(folder: Path) -> Release:
     lines, notes = _lines(folder, RELEASE_LOG)
     found, bad = {}, 0
@@ -228,20 +263,17 @@ def release(folder: Path) -> Release:
             found[key] = ReleaseFinding(key, line, at, at)
     if bad:
         notes.append(f"{bad} entry(ies) in {RELEASE_LOG} were not Lox release findings and were left out")
-    text, written, more = _read(folder, RELEASE_CHECK)
-    match = _RESULT.match((text or "").split("\n")[0])
-    if text is not None and not match:
-        more.append(f"{RELEASE_CHECK} holds no result: the last check did not finish, or is running now")
-    if match and match[1] == "PASS":
+    result, name, scope, checked, more = _result(folder)
+    if result == "PASS":
         notes = [n for n in notes if "is not in the Lox folder" not in n]  # it is only made when something is wrong
     running = [f for f in found.values() if f.raw["check"] == "running"]
     newest = max((f.last for f in running), default=None)
     return Release(
         sorted(found.values(), key=lambda f: f.last, reverse=True),
         [f for f in running if f.last == newest],
-        match and match[1],
-        match and match[2],
-        match and match[3],
-        written if match else None,
+        result,
+        name,
+        scope,
+        checked,
         notes + more,
     )
