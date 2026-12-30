@@ -460,7 +460,7 @@ class Answers:
             steps = [
                 "If anyone could be in danger, stop the robot with its own emergency stop first.",
                 "Ask the people who work on this robot whether they started a program at that time.",
-                "On the robot's network, run `lox_command_watch who` to see who can command it now.",
+                "On the robot's network, run `lox-command-watch who` to see who can command it now.",
                 "Compare network addresses and login records with the time of the finding. The name proves nothing.",
                 "Keep the Lox log and the recording from that time before they are overwritten.",
             ]

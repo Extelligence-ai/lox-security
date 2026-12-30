@@ -33,7 +33,7 @@ Copy or mount the robot's folder on the computer where the assistant runs. Only 
 
 | File | Written by |
 |---|---|
-| `events.jsonl`, `status.json` | `lox_command_watch watch --dir /var/log/lox` |
+| `events.jsonl`, `status.json` | `lox-command-watch watch --policy approved.yaml --dir /var/log/lox` |
 | `findings.jsonl` | `lox-verify check ... --findings /var/log/lox/findings.jsonl` |
 | `release_check.txt` | The same command's output: add `> /var/log/lox/release_check.txt` |
 
@@ -97,7 +97,7 @@ uv run python demo/demo.py
 ## Tests
 
 ```bash
-uv run pytest tests/test_answers.py & uv run pytest tests/test_server.py & wait
+uv run pytest
 ```
 
 ## Dependencies
