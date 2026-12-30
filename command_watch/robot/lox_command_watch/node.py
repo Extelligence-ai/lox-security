@@ -94,6 +94,10 @@ def watch(policy, directory):
             status["reasons"] = status["reasons"] + [out.error]
             status["state"] = "degraded" if status["state"] == "watching" else status["state"]
             _say(f"{policy.robot}: {out.error}")
+        if policy.origins and (discovery.error or not discovery.programs):
+            problem = discovery.error or "no DDS announcement heard"
+            status["reasons"] = status["reasons"] + [f"cannot see where publishers come from: {problem}"]
+            status["state"] = "degraded" if status["state"] == "watching" else status["state"]
         status["origins"] = discovery.error or ("heard" if discovery.programs else "no DDS announcement heard")
         status["alerts"], problem = alerts.status(), alerts.problem()
         if problem:
@@ -173,10 +177,11 @@ def learn(args):
         _full_name(topic, "topic")
     node, stop = _start("lox_command_watch_learn")
     seen, listeners = {t: {} for t in args.topic}, dict.fromkeys(args.topic, 0)
-    unnamed, names = {}, {}
+    unnamed, names, origins, discovery = {}, {}, {}, Discovery(os.environ.get("ROS_DOMAIN_ID"))
     end = time.monotonic() + args.seconds
     while not stop and time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=0.1)
+        discovery.look()
         for topic in args.topic:
             endpoints, count = _look(node, topic)
             listeners[topic] = max(listeners[topic], count)
@@ -186,6 +191,8 @@ def learn(args):
                 unnamed.setdefault(topic, set()).add(e.gid)
                 if names[e.gid]:
                     now[names[e.gid]] = now.get(names[e.gid], 0) + 1
+                    if discovery.origin(e.gid):
+                        origins.setdefault(topic, {}).setdefault(names[e.gid], {})[e.gid] = discovery.origin(e.gid)
             for name, n in now.items():
                 seen[topic][name] = max(n, seen[topic].get(name, 0))
     node.destroy_node()
@@ -199,7 +206,8 @@ def learn(args):
         raise PolicyError(f"no node is listening on {', '.join(deaf)}: cannot see the robot, nothing written")
     try:
         with open(args.out, "x", encoding="utf-8") as f:
-            f.write(propose(args.robot, seen, args.motion_topic))
+            where = {t: {n: list(found.values()) for n, found in by_name.items()} for t, by_name in origins.items()}
+            f.write(propose(args.robot, seen, args.motion_topic, where))
     except OSError as exc:
         raise PolicyError(f"cannot write {args.out}: {exc.strerror}") from exc
     print(f"Proposal written to {args.out}. Nothing is approved: review it, then fill in approved_by.")
@@ -210,9 +218,11 @@ def who(args):
     _say(f"Listening for {args.seconds:g} s, or up to {args.seconds * 3:g} s if discovery is slow...")
     node, stop = _start("lox_command_watch_who", enable_rosout=False, start_parameter_services=False)
     begin = now = time.monotonic()
-    seen = Gather(begin)
+    discovery = Discovery(os.environ.get("ROS_DOMAIN_ID"))
+    seen = Gather(begin, discovery.origin)
     while not stop and (now - begin < args.seconds or not seen.settled(now)) and now - begin < args.seconds * 3:
         rclpy.spin_once(node, timeout_sec=0.1)
+        discovery.look()
         topics = {t: (types, *_look(node, t)) for t, types in node.get_topic_names_and_types() if classify(t, types)}
         now = time.monotonic()
         seen.look(now, topics, {_node(*n) or "?" for n in node.get_node_names_and_namespaces()})

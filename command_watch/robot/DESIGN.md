@@ -17,14 +17,16 @@ its approved list and its log file are not controlled by the attacker.
 | A publisher that leaves before its node name arrives, while every approved publisher is present | `unidentified_publisher` with **low confidence**, when it leaves |
 | A second live publisher using an approved name | `duplicate_approved_name`, after `restart_grace_s` |
 | An approved name that is taken over from another machine, whether the real node is away or not | `replaced_publisher`, at once |
+| An approved name from a machine, program or user that the owner did not approve, also if it was there first | `unapproved_origin`, if the list has an `origin` |
+| Another program or user taking an approved name on the watcher's own machine | `replaced_publisher` or `unapproved_origin`, if the watcher can see processes |
 | The same from another container on the same bridge, or after the name was away for more than a minute | `replaced_publisher` with **low confidence** |
 | The watcher seeing no robot, losing odometry, stopping or dying | health events, status file, `check` |
 
 | Not caught | Why |
 |---|---|
-| **A forged name on the same machine, soon after the real node stopped** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity |
+| **A forged name on the same machine, soon after the real node stopped, by the same user and program file, or where the watcher cannot see processes** | It looks like an ordinary restart. It is written down as a `note`, not a finding. Only ROS 2 security (SROS 2) proves identity |
 | **A forged name from a new container that got the stopped one's address** | Docker hands out a freed address again at once. The address is the same, so it looks like an ordinary restart. A fixed address for the real container prevents it |
-| A forged name that was there before the watcher started | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
+| A forged name that was there before the watcher started, if the list has no `origin` for it | The watcher takes the first address it sees for an approved name as the usual one, and forgets it when it stops |
 | A taker that also forges its network address | Announcements are not signed. It needs raw network access on the same network |
 | Commands injected through an approved program | A web client of rosbridge, a bridge, or a topic upstream of the approved node looks like the approved node. Watch each topic in the chain |
 | A publisher that comes and goes before DDS discovery tells us, or between two polls (0.1 s) | Each program discovers the others separately, so a robot can obey a publisher we have not seen yet. See RESULTS.md |
@@ -108,7 +110,46 @@ So the decision, made once for each new publisher with an approved name:
   address is never added, so the real node is not reported when it returns.
 - **Container bridge or real network?** From the kernel: an interface with the driver `veth`, or a bridge that has only
   those on it. The watcher can tell for networks it is attached to itself.
+- **The program and user**, when they can be seen (next section), must also be the usual ones. If not: high confidence.
 - **The listener** is a normal multicast receiver on 239.255.0.1, port 7400 + 250 x domain. It sends nothing. It reads three things: the program's ID, the
-  sender and the goodbye flag. Broken packets are dropped, and at most 1,000 programs are remembered. It hears nothing if
+  sender's address and port, and the goodbye flag. Broken packets are dropped, and at most 1,000 programs are remembered. It hears nothing if
   the robot uses a discovery server, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, shared memory only or IPv6 only; then
   only the time away is checked, and `status.json` says `origins: no DDS announcement heard`.
+
+## Where a publisher runs
+
+The approved list can say for each node where it may come from. `learn` proposes it, the owner approves it, and `watch`
+reports an approved name from anywhere else as `unapproved_origin`. What DDS and ROS 2 show, and who says so:
+
+| Value | Fast DDS 2.14.8 | Cyclone DDS 0.10.5 | Who says so | Used |
+|---|---|---|---|---|
+| Sender address of the announcement | yes | yes | The network | `address` |
+| User of the sending socket | on the watcher's machine | same | The kernel, `/proc/net/udp` | `uid` |
+| Program file of the sending socket | on the watcher's machine, with rights | same | The kernel, `/proc/PID/exe`. For Python and other interpreters also the script, which is only an argument and can be forged | `program` |
+| Host name, process number | in the announcement, with the user name | in the announcement, with the process name | The program itself: free text | no |
+| The same with DDS security on | not sent | process details not sent, host name still sent | | no |
+| Machine number inside the endpoint ID | 2 bytes made from its addresses | none, random | The program itself | no |
+| Node name, enclave name | yes | yes | The program itself | node name only |
+
+ROS 2's own tools show none of the first three. What stays the same, as measured or as the system defines it:
+
+| Value | Program restarts | Container restarts or is recreated | Several containers restart | Machine restarts |
+|---|---|---|---|---|
+| Endpoint ID, process number | changes | changes | changes | changes |
+| `local` (the watcher's own machine, also containers with `--network host`) | same | same | same | same |
+| Address of a container on a bridge | same | same in 108 of 108 | **can be swapped** (3 of 9 times when the robot's containers were stopped and started) | can change |
+| Address of another machine | same | | | can change with DHCP; give it a fixed one |
+| Program file, user | same | same | same | same; the file can move with an update |
+| Container host name | same | **changes when recreated** | same | same |
+
+- **Bridge networks:** `learn` proposes the whole container network instead of one address, so that restarts are quiet. Then
+  another container on that network passes this check, and only the low-confidence `replaced_publisher` is left. To close
+  that, give the container a fixed address and approve only that. Even then, a new container could be given the address
+  while the real one is down, unless the container network keeps it reserved.
+- **Seeing processes** needs the same process and network namespace as the publisher, and the same user or
+  `CAP_SYS_PTRACE`. Run natively as root, or in Docker with `--network host --pid host`. Without that, only `uid` is seen, and
+  `learn` leaves `program` out. Paths are as the program sees them, so a container can bring its own file under the same path.
+- **Not visible is not the same as wrong.** If an approved value cannot be seen for `origin_grace_s`, the finding has low
+  confidence. If no announcement at all is heard, the watcher is `degraded` instead of reporting every publisher.
+- **What still passes:** the same program file run by the same user (also with a library loaded into it), a container with
+  the freed address, and anyone who can send packets with a forged sender address on the robot's network.

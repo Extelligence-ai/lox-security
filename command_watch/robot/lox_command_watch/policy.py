@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -35,6 +36,37 @@ class Policy:
     topics: dict  # topic -> {full node name: publishers allowed at once}
     motion_topic: str | None
     settings: dict
+    origins: dict  # topic -> {full node name: Allowed}, only for names whose origin the owner approved
+
+
+@dataclass(frozen=True)
+class Allowed:
+    """Where an approved publisher may come from. None means that the owner did not say."""
+
+    addresses: tuple | None = None  # "local" and networks
+    program: str | None = None
+    uid: int | None = None
+
+    def refuse(self, origin):
+        """(what is wrong, why that is uncertain), or None if this origin is approved."""
+        if not origin or not origin.where:
+            return "without showing which address it comes from", "its announcements may have been lost"
+        if self.addresses is not None and not any(self._covers(w) for w in origin.where):
+            return f"from {origin.words()}, which is not where it was approved", ""
+        for name, wanted, got in (("program", self.program, origin.program), ("user", self.uid, origin.uid)):
+            if wanted is not None and got is None:
+                return (
+                    f"from {origin.words()}, whose {name} cannot be seen",
+                    f"the watcher could not look up the {name}",
+                )
+            if wanted is not None and got != wanted:
+                return f"from {origin.words()}, but {name} {wanted} was approved", ""
+        return None
+
+    def _covers(self, where):
+        if where == "local":
+            return "local" in self.addresses
+        return any(a != "local" and ipaddress.ip_address(where) in a for a in self.addresses)
 
 
 def _need(ok, message):
@@ -53,6 +85,23 @@ def _full_name(value, where):
     return value
 
 
+def _origin(raw, where):
+    _keys(raw, ("address", "program", "uid"), where)
+    _need(raw, f"{where}: say at least one of address, program and uid")
+    addresses = raw.get("address")
+    if addresses is not None:
+        listed = addresses if isinstance(addresses, list) else [addresses]
+        _need(listed and all(isinstance(a, str) for a in listed), f"{where}: address must be text or a list of text")
+        try:
+            addresses = tuple(a if a == "local" else ipaddress.IPv4Network(a) for a in listed)
+        except ValueError as exc:
+            raise PolicyError(f"{where}: address must be local, an IPv4 address or a network: {exc}") from exc
+    program, uid = raw.get("program"), raw.get("uid")
+    _need(program is None or (isinstance(program, str) and program.strip()), f"{where}: program must be text")
+    _need(uid is None or (type(uid) is int and uid >= 0), f"{where}: uid must be a user number")
+    return Allowed(addresses, program, uid)
+
+
 def parse_policy(raw) -> Policy:
     _keys(raw, ("robot", "approved_by", "topics", "motion", "settings"), "approved list")
     for key in ("robot", "approved_by"):
@@ -61,16 +110,18 @@ def parse_policy(raw) -> Policy:
             f"{key} is empty" + (": review the list, then put your name there" if key == "approved_by" else ""),
         )
     _need(isinstance(raw.get("topics"), dict) and raw["topics"], "topics: list at least one command topic")
-    topics = {}
+    topics, origins = {}, {}
     for topic, entries in raw["topics"].items():
         approved = topics[_full_name(topic, "topics")] = {}
         _need(isinstance(entries, list), f"{topic}: must be a list (use [] for nobody)")
         for entry in entries:
-            _keys(entry, ("node", "count"), topic)
+            _keys(entry, ("node", "count", "origin"), topic)
             node, count = _full_name(entry.get("node"), topic), entry.get("count", 1)
             _need(type(count) is int and count > 0, f"{topic} {node}: count must be a whole number above 0")
             _need(node not in approved, f"{topic}: {node} is listed twice")
             approved[node] = count
+            if entry.get("origin") is not None:
+                origins.setdefault(topic, {})[node] = _origin(entry["origin"], f"{topic} {node} origin")
     motion = None
     if raw.get("motion") is not None:
         _keys(raw["motion"], ("topic",), "motion")
@@ -79,7 +130,7 @@ def parse_policy(raw) -> Policy:
     _keys(settings, DEFAULTS, "settings")
     for key, value in settings.items():
         _need(type(value) in (int, float) and math.isfinite(value) and value > 0, f"settings: {key} must be above 0")
-    return Policy(raw["robot"].strip(), raw["approved_by"].strip(), topics, motion, {**DEFAULTS, **settings})
+    return Policy(raw["robot"].strip(), raw["approved_by"].strip(), topics, motion, {**DEFAULTS, **settings}, origins)
 
 
 def load_policy(path) -> Policy:
@@ -92,8 +143,35 @@ def load_policy(path) -> Policy:
         raise PolicyError(f"{path}: {exc}") from exc
 
 
-def propose(robot, seen, motion_topic) -> str:
-    """YAML for the owner to review. ``seen`` is topic -> {full node name: most seen at once}."""
+def _propose_origin(found):
+    """The origin lines for one node. ``found`` is every discovery.Origin seen under its name."""
+    found = [o for o in found if o.where]
+    if not found:
+        return ["      # its address was not seen: no origin to check"]
+    addresses, notes = set(), []
+    for o in found:
+        for where in o.where:
+            if where == "local" or not o.network:
+                addresses.add(where)
+            else:
+                addresses.add(o.network)
+                notes = [
+                    f"      # a container at {where}. Its address can change, so its whole network is proposed; give it"
+                ]
+                notes += ["      # a fixed address and put that here, or any container on that network can pass for it"]
+    lines = [*notes, "      origin:", f"        address: {json.dumps(sorted(addresses))}"]
+    if addresses == {"local"}:  # "local" is this machine
+        programs, uids = {o.program for o in found}, {o.uid for o in found}
+        if len(programs) == 1 and None not in programs:
+            lines.append(f"        program: {json.dumps(programs.pop())}")
+        if len(uids) == 1 and None not in uids:
+            lines.append(f"        uid: {uids.pop()}")
+    return lines
+
+
+def propose(robot, seen, motion_topic, origins=None) -> str:
+    """YAML for the owner to review. ``seen`` is topic -> {full node name: most seen at once}; ``origins`` is
+    topic -> {full node name: [discovery.Origin]}."""
     lines = [
         "# PROPOSED by `learn`. This is what was publishing while it listened, not what should be.",
         "# If an intruder was present, it is in this list. Delete anything you do not recognise,",
@@ -109,6 +187,8 @@ def propose(robot, seen, motion_topic) -> str:
         for node, count in good.items():
             note = f"  # {count} at once: check that is right, a restart also looks like this" if count > 1 else ""
             lines += [f"    - node: {node}", f"      count: {count}{note}"]
+            if origins is not None:
+                lines += _propose_origin(origins.get(topic, {}).get(node, []))
         if len(nodes) > len(good):
             lines.append(f"  # {len(nodes) - len(good)} publisher(s) on {topic} had no valid node name; left out")
     if motion_topic:

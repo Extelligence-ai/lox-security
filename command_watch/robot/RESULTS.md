@@ -138,6 +138,42 @@ container finding is again a swapped address after stopping and starting several
 20 crash restarts. The impostor beside the real node is now reported by `replaced_publisher` after 0.1 s (low confidence,
 same bridge), and by `duplicate_approved_name` after 30.1 s as before.
 
+## Approving where a publisher runs (29 December 2026)
+
+`demo/takeover.sh OUTPUT_DIR origins`: `learn` proposes the list while the real node runs, a script signs it, then the name is
+taken as above. Three runs, 6, 4 and 4 takeovers for each row, up to thirteen simulated robots at once.
+
+| Takeover of the approved name from | Caught | How |
+|---|---|---|
+| Another machine (own address on a macvlan network) | 28 of 28 | `unapproved_origin`, high; median 0.14 to 0.18 s |
+| Another machine, seconds after the watcher started (third run only) | 4 of 4 | `unapproved_origin`, high |
+| Another machine, there before the watcher started | 14 of 14 | `unapproved_origin`, high; 3.5 s after it appeared, and the watcher was started 2 s after it |
+| Another container on the same bridge, `learn`'s proposal unchanged | 14 of 14 | `replaced_publisher`, **low** |
+| The same, with only the real container's address approved | 14 of 14 | `unapproved_origin`, high |
+| A new container that got the freed address | **0 of 14** | |
+| The watcher's machine, another program | 14 of 14 | `unapproved_origin`, high |
+| The watcher's machine, the real program file run by another user | 14 of 14 | `unapproved_origin`, high |
+| The watcher's machine, the real program file and the same user | **0 of 14** | |
+
+| Restarts of the real node, with the origin approved | Findings |
+|---|---|
+| 60 clean and 60 crash restarts of the program (address, program and user approved) | 0 |
+| 36 container restarts, kills and recreations (network approved) | 0 |
+| 3 times the whole robot stopped and started in another order | 0: the addresses stayed the same these times |
+
+**A false finding seen:** in 2 of the 4 rounds "seconds after the watcher started", the killed real node was reported too, with low
+confidence. It was still listed but silent, so its address could not be checked.
+
+Without an `origin` in the list, another program on the watcher's machine is now caught as well when the watcher can see processes: 4 of
+4 as `replaced_publisher`, high confidence. The other numbers of that mode did not change: 16 of 16 from another machine,
+8 of 8 on the same bridge (low), 0 findings in 53 restarts.
+
+An example, shortened: `a publisher named /collision_monitor, from this machine (program /usr/bin/python3.12 /lox/demo/rogue.py,
+user 0), but program /usr/bin/python3.12 /lox/demo/controller.py was approved, can command /cmd_vel; motion followed`.
+
+Tried by hand with `who`: from a container with `--network host`, only the user was seen; with `--pid host` also the program. Fast DDS and
+Cyclone DDS gave the same. The robot ran as root there, like the container; other users would need `CAP_SYS_PTRACE`.
+
 ## Not run
 
 A real Slack address or any other real web address; `who` on a real robot or with other ROS 2 releases.

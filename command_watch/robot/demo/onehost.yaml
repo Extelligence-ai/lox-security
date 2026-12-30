@@ -1,0 +1,7 @@
+# On top of compose.yaml: everything shares one machine's network and processes, as without containers, and the watcher
+# may look up which program sent something.
+services:
+  controller: {networks: !reset null, network_mode: "service:robot", pid: "service:robot"}
+  tool: {networks: !reset null, network_mode: "service:robot", pid: "service:robot"}
+  rogue: {networks: !reset null, network_mode: "service:robot", pid: "service:robot"}
+  watcher: {networks: !reset null, network_mode: "service:robot", pid: "service:robot", cap_add: [SYS_PTRACE]}

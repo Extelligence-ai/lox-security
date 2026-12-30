@@ -26,10 +26,17 @@ for kind, where in (
     ("lan", "another machine"),
     ("early", "another machine, right after the watcher started"),
     ("bridge", "another container on the same bridge"),
+    ("fixed", "another container on the same bridge, only the real one's address approved"),
     ("freed", "a new container on the same bridge that may get the freed address"),
+    ("before", "another machine, there before the watcher started"),
     ("same", "the same machine"),
+    ("program", "the same machine, another program"),
+    ("user", "the same machine, the real program run by another user"),
+    ("twin", "the same machine, the real program run by the same user"),
 ):
     tried, caught, other = 0, [], []
+    if not any(root.glob(f"{kind}*.actions.jsonl")):
+        continue
     for path in sorted(root.glob(f"{kind}*.actions.jsonl")):
         if not (root / path.name.replace("actions", "events")).exists():
             print(f"{path.name}: this run did not finish and is left out")
@@ -50,6 +57,8 @@ for kind, where in (
         print(f"  seconds after it appeared: median {statistics.median(after):.2f}, max {after[-1]:.2f}")
         print("  example:", caught[0][1]["message"])
 for kind in ("clean", "crash", "containers"):
+    if not (root / f"{kind}.actions.jsonl").exists():
+        continue
     actions = read(root / f"{kind}.actions.jsonl")
     notes = [e for e in read(root / f"{kind}.events.jsonl") if e["kind"] == "note" and "replacement" in e]
     print(

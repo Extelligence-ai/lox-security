@@ -35,8 +35,9 @@ CYCLONE_BYE = packet(
 
 @pytest.fixture
 def heard(monkeypatch):
-    monkeypatch.setattr(discovery, "is_local", lambda a: a == "10.0.0.1")
+    monkeypatch.setattr(discovery, "is_local", lambda a: a == "10.0.0.1", 5000)
     monkeypatch.setattr(discovery, "container_network", lambda a: None)
+    monkeypatch.setattr(discovery, "owner", lambda address, port: (1000, "/opt/nav") if port == 5000 else None)
     d = Discovery("not a number")  # so that it opens nothing
     assert d.error
     return d
@@ -59,19 +60,20 @@ def test_broken_packets_are_ignored():
 
 
 def test_origin_is_found_by_endpoint_id(heard):
-    heard.heard(hello(FAST), "10.0.0.7")
-    heard.heard(hello(FAST), "10.0.0.1")
+    heard.heard(hello(FAST), "10.0.0.7", 5000)
+    heard.heard(hello(FAST), "10.0.0.1", 5000)
     origin = heard.origin(FAST + "00001303")
     assert origin.where == {"10.0.0.7", "local"} and not origin.goodbye
-    heard.heard(FAST_BYE, "10.0.0.7")
+    assert origin.record() == {"addresses": ["10.0.0.7", "local"], "program": "/opt/nav", "uid": 1000}
+    heard.heard(FAST_BYE, "10.0.0.7", 5000)
     assert heard.origin(FAST + "00001303").goodbye
     assert heard.origin(CYCLONE + "00001303") is None
 
 
 def test_a_flood_of_programs_is_bounded_and_keeps_those_still_announcing(heard):
-    heard.heard(hello(FAST), "10.0.0.7")
+    heard.heard(hello(FAST), "10.0.0.7", 5000)
     for i in range(MAX_PROGRAMS + 50):
-        heard.heard(hello(f"{i:024x}"), "10.0.0.9")
+        heard.heard(hello(f"{i:024x}"), "10.0.0.9", 5000)
         if i % 500 == 0:
-            heard.heard(hello(FAST), "10.0.0.7")
+            heard.heard(hello(FAST), "10.0.0.7", 5000)
     assert len(heard.programs) == MAX_PROGRAMS and heard.origin(FAST) is not None

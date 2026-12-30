@@ -52,7 +52,8 @@ def classify(topic, types):
 class Gather:
     """Collects looks at the graph until it stops changing."""
 
-    def __init__(self, now):
+    def __init__(self, now, origin=lambda gid: None):
+        self.origin = origin  # endpoint ID -> discovery.Origin or None
         self.changed, self.last = now, None
         self.names, self.topics, self.ever, self.nodes = {}, {}, {}, set()
 
@@ -89,7 +90,12 @@ class Gather:
                     "why": _WHY[match],
                     "listeners": listeners,
                     "publishers": [
-                        {"node": n, "endpoints": sorted(g)}
+                        {
+                            "node": n,
+                            "endpoints": sorted(g),
+                            "origins": [o.record() if (o := self.origin(x)) else None for x in sorted(g)],
+                            "from": sorted({o.words() for x in g if (o := self.origin(x))}),
+                        }
                         for n, g in sorted(by_name.items(), key=lambda x: (x[0] is None, x[0] or ""))
                     ],
                     "left_while_listening": sorted(left),
@@ -135,10 +141,11 @@ def render(r):
         lines += [f"{t['topic']}  ({', '.join(t['types'])})", f"  {t['why']}"]
         for p in t["publishers"]:
             n = len(p["endpoints"])
+            came = f", from {' and from '.join(p['from'])}" if p.get("from") else ""
             if p["node"]:
-                lines.append(f"  - {p['node']}" + (f" ({n} publishers use this name)" if n > 1 else ""))
+                lines.append(f"  - {p['node']}" + (f" ({n} publishers use this name)" if n > 1 else "") + came)
             else:
-                lines += ["  - a publisher that does not say which node it is"] * n
+                lines += ["  - a publisher that does not say which node it is" + came] * n
         if not t["publishers"]:
             lines.append("  Nobody is connected to send on this topic right now.")
         lines += [f"  {n} left while listening." for n in t["left_while_listening"]]

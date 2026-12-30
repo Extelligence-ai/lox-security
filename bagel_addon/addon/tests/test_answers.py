@@ -110,6 +110,14 @@ def test_a_taken_over_name_is_explained_by_its_own_reasons(lox, answers):
     assert any("which machine has the new address" in x for x in steps)
 
 
+@pytest.mark.parametrize("confidence, words", [("high", "is not the one the owner approved"), ("low", "could not see")])
+def test_an_unapproved_origin_is_explained(lox, answers, confidence, words):
+    change = {"rule": "unapproved_origin", "confidence": confidence}
+    write_lines(lox / "events.jsonl", [e | change for e in lox_events()[0] if e["kind"] == "finding"])
+    assert words in answers.explain(finding_id(answers))["answer"]
+    assert any("approved list" in x for x in answers.next_steps(finding_id(answers))["steps"])
+
+
 def test_low_confidence_findings_are_counted_apart_and_never_crowd_out_a_confirmed_one(lox, answers):
     events, _ = lox_events()
     write_lines(

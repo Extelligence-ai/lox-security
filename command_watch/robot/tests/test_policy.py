@@ -1,5 +1,6 @@
 import pytest
 import yaml
+from lox_command_watch.discovery import Origin
 from lox_command_watch.policy import PolicyError, load_policy, parse_policy, propose
 
 GOOD = {
@@ -29,6 +30,21 @@ def test_good_policy():
         {"topics": {"/cmd_vel": [{"node": "/a", "count": 0}]}},
         {"topics": {"/cmd_vel": [{"node": "/a", "cout": 2}]}},
         {"topics": {"/cmd_vel": [{"node": "/a"}, {"node": "/a"}]}},
+        *(
+            {"topics": {"/cmd_vel": [{"node": "/a", "origin": origin}]}}
+            for origin in (
+                {},
+                "local",
+                {"adress": "local"},
+                {"address": "robot.local"},
+                {"address": "10.0.0.1/8"},
+                {"address": []},
+                {"address": [7]},
+                {"program": ""},
+                {"uid": "root"},
+                {"uid": True},
+            )
+        ),
         {"tpoics": {}},
         {"settings": {"restart_grace_s": -1}},
         {"settings": {"restart_grace_s": float("nan")}},
@@ -64,3 +80,29 @@ def test_hostile_names_never_reach_the_proposal_as_entries():
     raw = yaml.safe_load(text)
     assert raw["approved_by"] == "" and raw["topics"] == {"/cmd_vel": [{"node": "/ok", "count": 1}]}
     assert "2 publisher(s)" in text
+
+
+def test_origin_is_optional_and_proposed_from_what_was_seen():
+    assert parse_policy(GOOD).origins == {}
+    seen = {"/cmd_vel": {"/nav": 1, "/far": 1, "/box": 1, "/unseen": 1}}
+    origins = {
+        "/cmd_vel": {
+            "/nav": [Origin({"local"}, program="/usr/bin/python3 /opt/a: #b", uid=1000)],
+            "/far": [Origin({"192.168.1.9"})],
+            "/box": [Origin({"172.18.0.3"}, "172.18.0.0/16")],
+            "/unseen": [Origin()],
+        }
+    }
+    text = propose("r1", seen, None, origins)
+    raw = yaml.safe_load(text)
+    assert {e["node"]: e.get("origin") for e in raw["topics"]["/cmd_vel"]} == {
+        "/nav": {"address": ["local"], "program": "/usr/bin/python3 /opt/a: #b", "uid": 1000},
+        "/far": {"address": ["192.168.1.9"]},
+        "/box": {"address": ["172.18.0.0/16"]},
+        "/unseen": None,
+    }
+    assert "a container at 172.18.0.3" in text and "its address was not seen" in text
+    p = parse_policy(raw | {"approved_by": "Sam"})
+    assert p.origins["/cmd_vel"]["/box"].refuse(Origin({"172.18.0.99"})) is None
+    assert p.origins["/cmd_vel"]["/box"].refuse(Origin({"192.168.1.9"}))[1] == ""
+    assert "/unseen" not in p.origins["/cmd_vel"]
