@@ -11,7 +11,7 @@ Lox has two parts, both in the PyPI package `lox-security`:
 - **Command Watch** (`lox-command-watch`): who can command the robot, and whether it moved after someone unexpected appeared.
 - **Release Proof** (`lox-verify`): whether the robot runs only the software and models its owner signed.
 
-Lox is in **beta** and has only been run on simulated robots. It **detects; it does not prevent**. Say both when you first report a result.
+Lox is in **beta**. It **detects; it does not prevent**. Say both when you first report a result.
 These instructions are for version 0.1.0. If another version is installed, trust its `--help` over this text.
 
 ## Rules

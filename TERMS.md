@@ -4,8 +4,8 @@ Last updated: December 30, 2026
 
 **License.** Lox is open source under the [Apache License 2.0](LICENSE).
 
-**No warranty.** Lox is provided "as is", without warranty of any kind, as stated in the Apache 2.0 license. It is in beta, and so far it has only been
-run on simulated robots. It can miss things and it can raise false alarms: verify results independently before acting on them.
+**No warranty.** Lox is provided "as is", without warranty of any kind, as stated in the Apache 2.0 license. It is in beta. It can miss
+things and it can raise false alarms: verify results independently before acting on them.
 [LIMITS.md](LIMITS.md) lists what we know it cannot do.
 
 **Your robot, your data, your responsibility.** Lox reads the robot, networks and files you point it at. You are responsible for having the right to

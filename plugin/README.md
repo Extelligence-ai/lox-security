@@ -6,7 +6,7 @@ One skill, for Claude Code and OpenAI Codex, that lets you ask in plain words:
 - "Set up Lox to watch who commands this robot."
 - "Is this robot running only the software we approved?"
 
-**Lox is in beta** and has so far only been run on simulated robots. It watches and reports; it never blocks, stops or commands a robot.
+**Lox is in beta.** It watches and reports; it never blocks, stops or commands a robot.
 Read [LIMITS.md](https://github.com/Extelligence-ai/lox-security/blob/main/LIMITS.md) before relying on it.
 
 ## What it runs

@@ -15,7 +15,7 @@
   "interface": {
     "displayName": "Lox",
     "shortDescription": "Security checks for ROS 2",
-    "longDescription": "Lox tells you who can command your ROS 2 robot, whether it moved after someone unexpected appeared, and whether it runs only the software and models its owner signed. This plugin adds one skill that installs the lox-security package from PyPI on the robot after you agree, proposes a list of approved programs for you to review, runs the watcher and the release check, and explains the results. Lox is in beta and has so far only been run on simulated robots. It watches and reports; it never blocks, stops or commands a robot. It needs a machine with ROS 2, so it works where Codex can run commands on that machine, not in ChatGPT on the web or mobile.",
+    "longDescription": "Lox tells you who can command your ROS 2 robot, whether it moved after someone unexpected appeared, and whether it runs only the software and models its owner signed. This plugin adds one skill that installs the lox-security package from PyPI on the robot after you agree, proposes a list of approved programs for you to review, runs the watcher and the release check, and explains the results. Lox is in beta. It watches and reports; it never blocks, stops or commands a robot. It needs a machine with ROS 2, so it works where Codex can run commands on that machine, not in ChatGPT on the web or mobile.",
     "developerName": "Extelligence",
     "websiteURL": "https://github.com/Extelligence-ai/lox-security",
     "supportURL": "https://github.com/Extelligence-ai/lox-security/issues",
