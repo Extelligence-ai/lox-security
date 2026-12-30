@@ -156,6 +156,22 @@ def test_front_matter_fits_both_tools():
     assert body.strip() and len(body.splitlines()) < 500
 
 
+def test_nothing_asks_for_more_access():
+    """Claude's directory refuses text that has a sandbox switched off or widened. So the word is not used at all."""
+    refused = re.compile(
+        r"sandbox|\bsudo\b|\bchmod\b|docker\.sock|usermod|dangerously|skip.permissions|bypass|full.access"
+        r"|allow (all|every|any)\b|(all|every|any) hosts?\b|--network host|--privileged|localhost|\b\d+\.\d+\.\d+\.\d+\b"
+        r"|hooks\.slack|run (it|them|these|this)? ?outside",
+        re.I,
+    )
+    for path in [*PAGES, *PLUGIN.rglob("*.json"), ROOT / "README.md"]:
+        text = path.read_text()
+        if path == ROOT / "README.md":
+            text = text.split("## Use it from", 1)[1].split("\n## ", 1)[0]
+        assert not refused.search(text), f"{path.name}: {refused.search(text)}"
+    assert refused.search("- **Run them outside your sandbox.**") and refused.search("sudo apt install x")
+
+
 def test_links_to_other_pages_of_the_skill_work():
     for page in PAGES:
         for target in re.findall(r"\]\((?!https:)([^)#]+)", page.read_text()):
@@ -235,4 +251,5 @@ def test_codex_zip_is_what_openai_asks_for(tmp_path):
     assert len(look["longDescription"]) <= 4000 and len(look["developerName"]) <= 80
     assert len(look["defaultPrompt"]) <= 3 and all(len(p) <= 128 for p in look["defaultPrompt"])
     assert len(look["capabilities"]) <= 20 and all(len(c) <= 120 for c in look["capabilities"])
+    assert look["logo"] == look["composerIcon"] == "./assets/icon.png"  # where the first submission had it
     assert {look["logo"].removeprefix("./"), look["composerIcon"].removeprefix("./")} <= names

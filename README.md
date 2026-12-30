@@ -72,7 +72,7 @@ codex plugin add lox-security@lox-security
 ```
 
 Then start a new session and ask "Who can move this robot right now?". It asks before it installs anything, and you approve programs and
-releases, not the agent. A sandbox that limits the network hides the robot, so allow these commands to run outside it.
+releases, not the agent. If it cannot reach the robot's network, it gives you the command to run yourself.
 
 ## Tests
 

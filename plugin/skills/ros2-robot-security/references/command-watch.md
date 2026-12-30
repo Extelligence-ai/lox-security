@@ -38,7 +38,7 @@
 |---|---|
 | `NOT WATCHING: no readable status` | It never started, or the folder is wrong |
 | `NOT WATCHING: last sign of life ... s ago` | It was killed or hangs |
-| `BLIND; no node is listening on ...` | Wrong topic, `ROS_DOMAIN_ID` or network, a sandbox, or the robot is off |
+| `BLIND; no node is listening on ...` | Wrong topic, `ROS_DOMAIN_ID` or network, a session that cannot reach that network, or the robot is off |
 | `DEGRADED; no fresh odometry on ...` | Publishers are still watched, but `motion` is unknown |
 | `NOT WATCHING: approved.yaml: approved_by is empty` (from `watch`) | The owner has not approved the list yet |
 
@@ -59,11 +59,11 @@ motion:                      # optional; without it motion is "unknown"
 
 ## Alerts
 
-Off until the user gives an address. A Slack webhook address works like a password: the user puts it in a file that only they can read, and you do
-not print it.
+Off until the user sets an address, for example of a Slack webhook. That address works like a password, so this step is the user's: they put it in a
+file that only they can read, and start the watcher themselves, in their own terminal, with the name of that file. Do not ask for the address or open the file.
 
 ```bash
-source /opt/ros/jazzy/setup.bash && LOX_ALERT_URL_FILE=/etc/lox-alert-url ~/lox/bin/lox-command-watch watch --policy approved.yaml --dir /var/log/lox
+source /opt/ros/jazzy/setup.bash && LOX_ALERT_URL_FILE=ALERT_URL_FILE ~/lox/bin/lox-command-watch watch --policy approved.yaml --dir lox-log
 ```
 
 Only findings are sent. A blind or dead watcher sends nothing, so `check` must still be run from something else.
