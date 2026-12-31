@@ -9,6 +9,7 @@ It holds public keys only and contains no signing code.
 
 `verify` answers "may this release be used?" and `check` answers "is it what is running now?". Exit code 0 is
 pass, 1 is fail or findings, 2 is wrong usage. `check` only reports; run it from a timer.
+Add `--json` when a program reads the result.
 
 - **Bundle:** a directory with `release.json` and any newer `N.root.json`.
 - **First install:** `init` trusts the root file it is given, so deliver that one over a trusted path.
@@ -27,7 +28,7 @@ pass, 1 is fail or findings, 2 is wrong usage. `check` only reports; run it from
 hardware-backed proof, which this version does not have. The check needs access to the container engine, which
 on most systems is as powerful as root, so run it as its own service.
 
-Findings are described in [docs/findings.md](docs/findings.md).
+The findings and the JSON result are described in [docs/findings.md](docs/findings.md).
 
 ## Dependencies
 

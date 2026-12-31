@@ -1,4 +1,25 @@
-# Findings format
+# Output formats
+
+## Result of a check
+
+`check --json` and `verify --json` print one line of JSON instead of the text for people. The text may change at any time,
+so programs should read this. The exit code is the same. With exit code 2 nothing is printed here, only the reason on
+standard error, so an empty file means that there is no result.
+
+| Field | Meaning |
+|---|---|
+| `schema` | `lox.check_result.v1`. New fields may be added to it; any other change gets a new number |
+| `time` | UTC, from the robot's own clock |
+| `check` | `verify` (before use) or `running` |
+| `result` | `pass` or `fail` |
+| `errors`, `warnings` | How many findings of each severity. The findings themselves go to `--findings` |
+| `robot_id`, `release_id`, `release_version`, `sequence` | `null` when not known or the release was not trusted |
+| `files`, `containers` | How many the release lists; `null` in the same case |
+| `skipped_containers` | Running containers left out by `container_label` |
+| `manifest_only` | `true` when files and images were not checked |
+| `seconds` | How long the check took |
+
+## Findings
 
 `--findings FILE` appends one JSON object per line, only when there is something to report. The file is
 created readable by its owner only. Every run reports again whatever is still wrong; nothing is de-duplicated.

@@ -144,7 +144,7 @@ def release_proof(work):
     config = work / "state/robot.json"  # other containers on this computer are not the robot's: do not check them
     config.write_text(json.dumps({**json.loads(config.read_text()), "container_label": PROJECT}))
     tool("lox-verify", "verify", "bundle", "--state", "state", "--files", "models", "--accept")
-    return lambda: (work / "lox/release_check.txt").write_text(
+    return lambda: (work / "lox/release_check.json").write_text(
         tool(
             "lox-verify",
             "check",
@@ -154,6 +154,7 @@ def release_proof(work):
             "models",
             "--findings",
             "lox/findings.jsonl",
+            "--json",
             ok=(0, 1),
         )
     )
@@ -229,7 +230,7 @@ def main():
         say("Lox Release Proof: the owner signs a release, the robot accepts it and checks itself")
         check = release_proof(work)
         check()
-        print((work / "lox/release_check.txt").read_text().strip())
+        print((work / "lox/release_check.json").read_text().strip())
         say("Starting Bagel's server with the Lox tools, and asking over its tool protocol")
         asyncio.run(ask(work, check))
     print(f"\nDEMO OK in {time.monotonic() - started:.0f} s")

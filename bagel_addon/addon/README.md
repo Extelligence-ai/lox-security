@@ -29,16 +29,19 @@ Other assistants: use the same command and arguments in their MCP settings. Pyth
 
 ## What to put in the Lox folder
 
-Copy or mount the robot's folder on the computer where the assistant runs. Only these four names are read:
+Copy or mount the robot's folder on the computer where the assistant runs. Only these names are read:
 
 | File | Written by |
 |---|---|
 | `events.jsonl`, `status.json` | `lox_command_watch watch --dir /var/log/lox` |
 | `findings.jsonl` | `lox-verify check ... --findings /var/log/lox/findings.jsonl` |
-| `release_check.txt` | The same command's output: add `> /var/log/lox/release_check.txt` |
+| `release_check.json` | The same command's output: add `--json > /var/log/lox/release_check.json` |
 
-Without `release_check.txt` a pass cannot be told from a check that never ran, so the answer is "unknown". A copied
-file must keep its modification time (`cp -p`, `rsync -t`), because that is the time of the check.
+Without `release_check.json` a pass cannot be told from a check that never ran, so the answer is "unknown".
+
+**Version 0.1.0 of Lox has no `--json`.** There, add `> /var/log/lox/release_check.txt` instead. A copy of that file must keep
+its modification time (`cp -p`, `rsync -t`), because that is the time of the check. Newer versions of the add-on still read
+it when there is no `release_check.json`, so delete the old file after changing over.
 
 Recordings are `.mcap` files, up to four folders deep. The robot's `ros2 bag record -s mcap /cmd_vel /odom` makes them.
 Speed commands must be `Twist` or `TwistStamped`, and odometry `nav_msgs/Odometry`.

@@ -12,6 +12,7 @@ from tuf.api.exceptions import RepositoryError
 
 from . import bagel, store
 from .content import ContainerPath
+from .release import TIME
 from .verify import check, verify
 
 
@@ -52,10 +53,35 @@ def _parser() -> argparse.ArgumentParser:
         where.add_argument("--files-in", type=_container_path, metavar="CONTAINER:/PATH")
         where.add_argument("--bagel-state", type=Path, metavar="RUNTIME.JSON")
         sub.add_argument("--findings", type=Path, help="append findings here as JSON lines")
+        sub.add_argument("--json", action="store_true", help="print the result as one line of JSON, for programs")
     return parser
 
 
-def _report(result, seconds: float, manifest_only: bool, log: Path | None) -> int:
+def _print_json(result, seconds: float, manifest_only: bool) -> None:
+    """The contract with programs, described in docs/findings.md. Only add fields; anything else needs a new schema."""
+    release = result.release
+    errors = sum(finding["severity"] == "error" for finding in result.findings)
+    value = {
+        "schema": "lox.check_result.v1",
+        "time": result.now.strftime(TIME),
+        "check": result.check,
+        "result": "pass" if result.ok else "fail",
+        "errors": errors,
+        "warnings": len(result.findings) - errors,
+        "robot_id": result.robot_id,
+        "release_id": release and release.release_id,
+        "release_version": release and release.version,
+        "sequence": release and release.sequence,
+        "files": release and len(release.files),
+        "containers": release and len(release.containers),
+        "skipped_containers": result.skipped_containers,
+        "manifest_only": manifest_only,
+        "seconds": round(seconds, 2),
+    }
+    print(json.dumps(value))
+
+
+def _print_text(result, seconds: float, manifest_only: bool) -> None:
     release = result.release
     name = f"{release.release_id} (version {release.version}, sequence {release.sequence})" if release else "release"
     if manifest_only and result.ok:
@@ -72,6 +98,10 @@ def _report(result, seconds: float, manifest_only: bool, log: Path | None) -> in
         for key in ("expected", "observed"):
             if finding[key] is not None:
                 print(f"      {key}: {finding[key]}")
+
+
+def _report(result, seconds: float, manifest_only: bool, as_json: bool, log: Path | None) -> int:
+    (_print_json if as_json else _print_text)(result, seconds, manifest_only)
     if log and result.findings:
         lines = "".join(json.dumps(finding, sort_keys=True) + "\n" for finding in result.findings)
         with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "w") as out:
@@ -108,7 +138,7 @@ def main(argv=None) -> int:
         else:
             result = check(robot, files, now=_now())
         manifest_only = args.command == "verify" and args.manifest_only
-        return _report(result, time.monotonic() - started, manifest_only, args.findings)
+        return _report(result, time.monotonic() - started, manifest_only, args.json, args.findings)
     except (OSError, ValueError, KeyError, RepositoryError, store.StateError) as error:
         print(f"lox-verify: {error}", file=sys.stderr)
         return 2
