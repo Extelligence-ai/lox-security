@@ -1,0 +1,6 @@
+# On top of compose.yaml: every container is a machine of its own on an ordinary network, not a container on a bridge.
+networks:
+  robot:
+    driver: macvlan
+    internal: true
+    driver_opts: !reset {}

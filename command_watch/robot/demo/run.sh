@@ -28,7 +28,12 @@ say "   What the robot did (first move is the approved controller, second is the
 dc logs --no-log-prefix robot
 say "   The findings as JSON lines"
 dc exec -T watcher grep '"kind": "finding"' /data/events.jsonl
-say "7. Kill the watcher: the outside check notices"
+say "7. The approved controller is killed, and a program in another container takes its name"
+dc kill controller >/dev/null
+tool python3 demo/rogue.py collision_monitor 2 # a container that was there before; a new one could get the freed address
+sleep 1
+dc exec -T watcher grep '"rule": "replaced_publisher"' /data/events.jsonl
+say "8. Kill the watcher: the outside check notices"
 dc kill watcher >/dev/null
 sleep 6
 tool python3 -m lox_command_watch check --dir /data || echo "(exit $?)"

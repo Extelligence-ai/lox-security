@@ -1,0 +1,175 @@
+"""Where each DDS program announces itself from, and whether it said goodbye. Listens only; sends nothing.
+
+ROS 2's Python client gives a publisher's endpoint ID but not its address. Every DDS program announces itself to the
+network by multicast (OMG DDSI-RTPS, "SPDP"), in the clear even with DDS security on. The first 12 bytes of the
+endpoint ID are the program's ID in those announcements. The sender's address comes from the network, not from the
+program, so it is harder to forge than a name; the format has no signature, so it is not proof.
+"""
+
+from __future__ import annotations
+
+import array
+import fcntl
+import functools
+import ipaddress
+import pathlib
+import socket
+import struct
+from dataclasses import dataclass, field
+
+GROUP = "239.255.0.1"
+LOCAL = "local"  # one of this machine's own addresses
+MAX_PROGRAMS = 1000
+MAX_PACKETS = 500  # per look, so that a flood cannot stop the watcher
+_ANNOUNCER = bytes.fromhex("000100c2")  # the writer of participant announcements
+_DATA, _END, _STATUS_INFO = 0x15, 1, 0x71
+
+
+@dataclass
+class Origin:
+    """What the network showed about one DDS program."""
+
+    where: set = field(default_factory=set)  # sender addresses, with this machine's own written as LOCAL
+    network: str | None = None  # the container network the address belongs to, if we can tell
+    goodbye: bool = False  # it announced that it was leaving
+
+
+def parse(packet):
+    """(program ID in hex, it is leaving) for a DDS program's announcement, else None. Input is not trusted."""
+    try:
+        if packet[:4] != b"RTPS":
+            return None
+        at = 20
+        while at + 4 <= len(packet):
+            kind, flags = packet[at], packet[at + 1]
+            end = "<" if flags & 1 else ">"
+            size = struct.unpack_from(end + "H", packet, at + 2)[0] or len(packet) - at - 4
+            body, at = packet[at + 4 : at + 4 + size], at + 4 + size
+            if kind == _DATA and body[8:12] == _ANNOUNCER:
+                info = 0
+                if flags & 2:  # inline parameters
+                    p = 4 + struct.unpack_from(end + "H", body, 2)[0]
+                    while (head := struct.unpack_from(end + "HH", body, p))[0] != _END:
+                        if head[0] == _STATUS_INFO:
+                            info = body[p + 7]
+                        p += 4 + head[1]
+                return packet[8:20].hex(), bool(info & 3)  # disposed or unregistered
+    except (struct.error, IndexError):
+        pass
+    return None
+
+
+class Discovery:
+    """Keeps the origin of each DDS program heard on one ROS domain."""
+
+    def __init__(self, domain):
+        self.programs, self.error, self.sock = {}, None, None
+        try:
+            port = 7400 + 250 * int(domain or 0)
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.sock.bind((GROUP, port))
+            joined = 0
+            for index, _ in socket.if_nameindex():
+                try:
+                    member = struct.pack("4s4si", socket.inet_aton(GROUP), bytes(4), index)
+                    self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, member)
+                    joined += 1
+                except OSError:
+                    continue  # this interface cannot do multicast
+            if not joined:
+                self.error = "no network interface can receive multicast"
+            self.sock.setblocking(False)
+        except (OSError, ValueError, OverflowError) as exc:
+            self.error = f"cannot listen for DDS announcements: {exc}"
+
+    def look(self):
+        """Take in what has arrived since the last look."""
+        for _ in range(0 if self.error else MAX_PACKETS):
+            try:
+                packet, (address, _port) = self.sock.recvfrom(65535)
+            except OSError:  # nothing more, or a network error that the next look will meet again
+                return
+            self.heard(packet, address)
+
+    def heard(self, packet, address):
+        found = parse(packet)
+        if found is None:
+            return
+        program, leaving = found
+        origin = self.programs.pop(program, None) or Origin()
+        self.programs[program] = origin  # now the newest
+        if len(self.programs) > MAX_PROGRAMS:
+            del self.programs[next(iter(self.programs))]
+        origin.goodbye = leaving
+        where = LOCAL if is_local(address) else address
+        if where not in origin.where and len(origin.where) < 16:
+            origin.where.add(where)
+            if where != LOCAL:
+                origin.network = container_network(address)
+
+    def origin(self, gid):
+        return self.programs.get(gid[:24])
+
+
+def is_local(address):
+    """Only an address of this machine can be bound."""
+    if address.startswith("127."):
+        return True
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.bind((address, 0))
+            return True
+        except OSError:
+            return False
+
+
+def container_network(address):
+    """The container network this address is on, as far as this machine can tell; None for an ordinary network.
+
+    Containers can swap addresses when they restart, machines with their own address normally do not.
+    """
+    ip = ipaddress.ip_address(address)
+    for name, network in _networks():
+        if ip in network:
+            return str(network) if _for_containers(name) else None
+    return None
+
+
+def _networks(table="/proc/net/route"):
+    """(interface, network) for each directly attached network, smallest first."""
+    found = []
+    try:
+        lines = pathlib.Path(table).read_text().splitlines()[1:]
+    except OSError:
+        return found
+    for line in lines:
+        name, to, gateway, _, _, _, _, mask, *_ = line.split()
+        if int(gateway, 16) == 0 and int(mask, 16):
+            to, mask = (socket.inet_ntoa(struct.pack("=I", int(x, 16))) for x in (to, mask))
+            found.append((name, ipaddress.ip_network(f"{to}/{mask}")))
+    return sorted(found, key=lambda x: -x[1].prefixlen)
+
+
+def _for_containers(name):
+    """True inside a container on a bridge network, and for a bridge on the host that has only containers on it."""
+    if _driver(name) == "veth":
+        return True
+    ports = pathlib.Path("/sys/class/net", name, "brif")
+    if not ports.is_dir():
+        return False
+    ports = [p.name for p in ports.iterdir()]
+    return bool(ports) and all(_driver(p) == "veth" for p in ports)
+
+
+@functools.lru_cache(maxsize=256)
+def _driver(name):
+    """The kernel driver of an interface, as `ethtool -i` shows it."""
+    info = array.array("B", struct.pack("=I", 3).ljust(196, b"\0"))  # ETHTOOL_GDRVINFO
+    request = struct.pack("16sP", name.encode()[:15], info.buffer_info()[0]).ljust(40, b"\0")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            fcntl.ioctl(s, 0x8946, request)  # SIOCETHTOOL
+    except OSError:
+        return ""
+    return info.tobytes()[4:36].split(b"\0")[0].decode("ascii", "replace")

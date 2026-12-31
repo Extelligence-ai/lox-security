@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 MAX_OPEN = 100
 UNAPPROVED, UNIDENTIFIED, DUPLICATE = "unapproved_publisher", "unidentified_publisher", "duplicate_approved_name"
-_LEFT = "left_unnamed"  # reported as UNIDENTIFIED with low confidence; apart, so it can never hide a confirmed one
+REPLACED = "replaced_publisher"
 _WHY_LOW = (
     "it could be a stranger that left within about a second, or an approved node's replacement that died right "
     "after a crash"
@@ -27,6 +27,8 @@ class _Seen:
     clean: float | None  # last look at the topic without it; None if it was there from the first look
     type: str
     name: str | None = None
+    before: tuple | None = None  # the last publisher of this name before it: (first seen, endpoint ID, name last seen)
+    verdict: tuple | None = None  # is it an ordinary restart? () for yes, (confidence, what, why unsure) for no
 
 
 @dataclass
@@ -40,6 +42,10 @@ class _Finding:
     type: str
     last: float
     confidence: str = "high"
+    what: str = ""
+    unsure: str = ""  # why the confidence is low
+    left: bool = False  # it had already left when it was reported
+    evidence: dict | None = None
     endpoints: dict = field(default_factory=dict)  # gid -> first-seen timestamp
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     motion: str = "not_seen"
@@ -49,13 +55,26 @@ class _Finding:
     unobserved: bool = False
 
 
+def _same_machine_number(a, b):
+    """Fast DDS puts a number made from the machine's addresses in bytes 2 and 3 of its IDs. It is the program's own
+    word, so it is only used when the address of one of the two was never heard."""
+    return a[:4] == "010f" and a[:8] == b[:8]
+
+
 class Engine:
-    def __init__(self, policy, wall):
-        """``wall`` turns the caller's monotonic time into the timestamp written out."""
-        self.policy, self.s, self.wall = policy, policy.settings, wall
+    def __init__(self, policy, wall, origin=lambda gid: None):
+        """``wall`` turns the caller's monotonic time into the timestamp written out. ``origin`` gives the
+        discovery.Origin of an endpoint ID, or None."""
+        self.policy, self.s, self.wall, self.origin = policy, policy.settings, wall, origin
         self.seen = {t: {} for t in policy.topics}
         self.looked = {t: None for t in policy.topics}
         self.brief = {t: {} for t in policy.topics}  # left unnamed since the last look, beside every approved one
+        self.usual = {t: {} for t in policy.topics}  # approved name -> the origins it was first seen from
+        self.doubted = set()  # (topic, name) whose usual origin was only learnt from a replacement
+        self.latest = {
+            t: {} for t in policy.topics
+        }  # approved name -> its newest (first seen, endpoint ID), and when the name was last seen
+        self.deaf = {}  # topic -> last time no listener was visible
         self.heard = {}  # topic -> last time a listener was visible
         self.open = {}
         self.started = None
@@ -81,6 +100,8 @@ class Engine:
         for topic, (endpoints, listeners) in graph.items():
             if listeners:
                 self.heard[topic] = now
+            else:
+                self.deaf[topic] = now
             out += self._track(now, topic, endpoints)
             active.update(self._judge(now, topic))
         suppressed = 0
@@ -154,24 +175,31 @@ class Engine:
         brief.clear()
         for gone in seen.keys() - {e.gid for e in endpoints}:
             s = seen.pop(gone)
-            if s.name is None and (UNIDENTIFIED, topic, gone) not in self.open:
+            if s.name in self.policy.topics[topic] and s.verdict is None and s.before:
+                notes.append(self._note(now, topic, gone, s, f"{s.name} on {topic} left before its address was known"))
+            if s.name is None and (UNIDENTIFIED, topic, gone, "high") not in self.open:
                 if s.clean is not None and self._all_present(topic, endpoints):
                     brief[gone] = s
                     continue
                 notes.append(
-                    {
-                        "kind": "note",
-                        "robot": self.policy.robot,
-                        "topic": topic,
-                        "endpoint": gone,
-                        "time_unix": self.wall(now),
-                        "first_seen_unix": s.at,
-                        "message": f"{self.policy.robot}: a publisher on {topic} left before its node name was known",
-                    }
+                    self._note(now, topic, gone, s, f"a publisher on {topic} left before its node name was known")
                 )
         for e in endpoints:
             s = seen.setdefault(e.gid, _Seen(now, self.wall(now), self.looked[topic], e.type))
+            if e.name and not s.name:
+                s.before = self.latest[topic].get(e.name)
             s.name = e.name or s.name  # a node shutting down can lose its name before its endpoint
+        for gid, s in seen.items():
+            if s.name in self.policy.topics[topic]:
+                usual, origin = self.usual[topic].setdefault(s.name, []), self.origin(gid)
+                if s.verdict is None:
+                    self._compare(now, topic, gid, s, notes)
+                if not usual and s.verdict == () and origin and origin.where:  # heard late
+                    usual.append(origin)
+                    if s.before:
+                        self.doubted.add((topic, s.name))
+                newest = max((s.first, gid), self.latest[topic].get(s.name, (s.first, gid)))
+                self.latest[topic][s.name] = (*newest[:2], now)
         self.looked[topic] = now
         return notes
 
@@ -181,27 +209,109 @@ class Engine:
         names = [e.name or (seen[e.gid].name if e.gid in seen else None) for e in endpoints]
         return bool(approved) and all(names.count(n) >= count for n, count in approved.items())
 
+    def _compare(self, now, topic, gid, s, notes):
+        """Decide once whether a new publisher with an approved name looks like an ordinary restart of the last one.
+
+        A name is all that DDS lets us compare without security, so this uses what surrounds it: which machine it
+        comes from and how long the name was away. Anything one of the owner's own restarts can also do is "low".
+        """
+        origin, usual = self.origin(gid), self.usual[topic][s.name]
+        where = origin.where if origin else set()
+        if not where and now - s.first < self.s["origin_grace_s"]:
+            return  # its announcement may still arrive
+        confidence, what, unsure = "low", [], []
+        doubt = "the first program of this name was gone before its address was known"
+        if where and not usual and s.before and not _same_machine_number(gid, s.before[1]):
+            usual.append(origin)
+            self.doubted.add((topic, s.name))
+            what.append(f"from {', '.join(sorted(where))}, which cannot be compared with the earlier one")
+            unsure.append(doubt)
+        elif where and not any(where & u.where for u in usual):
+            if len(usual) < self.policy.topics[topic][s.name]:
+                usual.append(origin)
+            else:
+                before = " or ".join(sorted({", ".join(sorted(u.where)) for u in usual}))
+                what.append(f"from another address ({', '.join(sorted(where))}; before, {before})")
+                if origin.network and any(origin.network == u.network for u in usual):
+                    unsure.append("containers on one network can swap addresses when several restart")
+                elif (topic, s.name) in self.doubted:
+                    unsure.append(doubt)
+                else:
+                    confidence = "high"
+        elif not where and usual and s.before:
+            what.append("without showing which address it comes from, as the earlier one did")
+            unsure.append("its announcements may have been lost")
+        away = s.first - s.before[2] if s.before else 0.0
+        if away > self.s["restart_window_s"] and self.deaf.get(topic, -1.0) < s.before[2]:
+            what.append(f"after the name was away for {away:.0f} s")
+            unsure.append("the approved program may just have been started again later than usual")
+        s.verdict = (confidence, " and ".join(what), "; ".join(unsure) if confidence == "low" else "") if what else ()
+        if s.before and not what:
+            left = self._how_it_left(topic, s)
+            words = (
+                f"{s.name} on {topic} was replaced in what looks like an ordinary restart (the earlier one "
+                f"{left.replace('_', ' ')}); a program on the same machine that took its name would look the same"
+            )
+            notes.append(self._note(now, topic, gid, s, words, replacement=self._evidence(topic, gid, s)))
+
+    def _note(self, now, topic, gid, s, words, **more):
+        return {
+            "kind": "note",
+            "robot": self.policy.robot,
+            "topic": topic,
+            "endpoint": gid,
+            "time_unix": self.wall(now),
+            "first_seen_unix": s.at,
+            **more,
+            "message": f"{self.policy.robot}: {words}",
+        }
+
+    def _how_it_left(self, topic, s):
+        old = self.origin(s.before[1])
+        if old and old.goodbye:
+            return "said_goodbye"
+        if s.before[1] in self.seen[topic]:
+            return "is_still_listed"  # running, or killed and its DDS lease has not ended
+        return "went_silent" if old else "left_unobserved"
+
+    def _evidence(self, topic, gid, s):
+        origin = self.origin(gid)
+        return {
+            "addresses": sorted(origin.where) if origin else [],
+            "usual_addresses": sorted({w for u in self.usual[topic].get(s.name, []) for w in u.where}),
+            "previous_endpoint": s.before[1] if s.before else None,
+            "previous": self._how_it_left(topic, s) if s.before else None,
+            "seconds_away": round(max(0.0, s.first - s.before[2]), 1) if s.before else None,
+        }
+
     def _judge(self, now, topic):
-        """Publishers that break a rule now: (rule, topic, identity) -> {endpoint ID: publisher}."""
-        bad, settled = {(_LEFT, topic, gid): {gid: s} for gid, s in self.brief[topic].items()}, {}
+        """Publishers that break a rule now: (rule, topic, identity, confidence) -> {endpoint ID: publisher}.
+
+        Confidence is part of the key so that a low one can never hide a high one.
+        """
+        bad, settled = {(UNIDENTIFIED, topic, gid, "low"): {gid: s} for gid, s in self.brief[topic].items()}, {}
         for gid, s in self.seen[topic].items():
             age = now - s.first
             if s.name is None:
                 if age >= self.s["name_grace_s"]:
-                    bad[UNIDENTIFIED, topic, gid] = {gid: s}
+                    bad[UNIDENTIFIED, topic, gid, "high"] = {gid: s}
             elif s.name not in self.policy.topics[topic]:
-                bad.setdefault((UNAPPROVED, topic, s.name), {})[gid] = s
-            elif age > self.s["restart_grace_s"]:
+                bad.setdefault((UNAPPROVED, topic, s.name, "high"), {})[gid] = s
+                continue
+            if s.verdict and s.name in self.policy.topics[topic]:
+                bad.setdefault((REPLACED, topic, s.name, s.verdict[0]), {})[gid] = s
+            if s.name and age > self.s["restart_grace_s"]:
                 settled.setdefault(s.name, {})[gid] = s
         for name, publishers in settled.items():
             if len(publishers) > self.policy.topics[topic][name]:
-                bad[DUPLICATE, topic, name] = publishers
+                bad[DUPLICATE, topic, name, "high"] = publishers
         return bad
 
     def _new(self, key, publishers, now):
-        rule, topic, identity = key
-        s = max(publishers.values(), key=lambda x: x.first)  # the newest is the news
-        confidence, rule = ("low", UNIDENTIFIED) if rule == _LEFT else ("high", rule)
+        rule, topic, identity, confidence = key
+        gid, s = max(publishers.items(), key=lambda x: x[1].first)  # the newest is the news
+        left = rule == UNIDENTIFIED and confidence == "low"
+        _, what, unsure = s.verdict if rule == REPLACED else ("", "", _WHY_LOW if left else "")
         return _Finding(
             rule,
             topic,
@@ -212,6 +322,10 @@ class Engine:
             s.type,
             now,
             confidence,
+            what,
+            unsure,
+            left,
+            self._evidence(topic, gid, s) if rule == REPLACED else None,
             peak=self.speed if self.moving else (0.0, 0.0),
         )
 
@@ -240,8 +354,7 @@ class Engine:
             "not_seen": "no motion seen",
             "unknown": "motion unknown (no fresh odometry)",
         }[result]
-        low = f.confidence == "low"  # it has left already, so no motion will be added later
-        if event == "opened" and result == "not_seen" and not low:
+        if event == "opened" and result == "not_seen" and not f.left:
             words = "no motion yet"
         if f.onset is not None:
             motion["started_unix"] = f.onset_at
@@ -253,15 +366,19 @@ class Engine:
             UNAPPROVED: f"unapproved publisher {f.name}",
             UNIDENTIFIED: "a publisher that does not say which node it is",
             DUPLICATE: f"more publishers named {f.name} than approved (one may be an impostor)",
+            REPLACED: f"a new publisher named {f.name}, {f.what},",
         }[f.rule]
         what = {"opened": "can command", "motion": "can command", "closed": "no longer seen on"}[event]
         message = f"{who} {what} {f.topic}; {words}"
-        if low:
-            message = (
-                f"LOW CONFIDENCE: a publisher on {f.topic} left before saying which node it is"
-                f"{' (report closed)' if event == 'closed' else ''}; {_WHY_LOW}; {words}"
-            )
-        return {
+        if f.left:
+            closed = " (report closed)" if event == "closed" else ""
+            message = f"a publisher on {f.topic} left before saying which node it is{closed}; {f.unsure}; {words}"
+        elif f.rule == REPLACED:
+            doubt = f.unsure or "an ordinary restart does not look like this"
+            message = f"{who} {what} {f.topic}; {doubt}; {words}"
+        if f.confidence == "low":
+            message = f"LOW CONFIDENCE: {message}"
+        found = {
             "kind": "finding",
             "event": event,
             "finding_id": f.id,
@@ -283,6 +400,11 @@ class Engine:
             "motion": motion,
             "message": f"{self.policy.robot}: {message}",
         }
+        if f.unsure:
+            found["low_confidence_reason"] = f.unsure
+        if f.evidence:
+            found["replacement"] = f.evidence
+        return found
 
     def _health(self, now):
         limit, blind, degraded, waiting = self.s["blind_after_s"], [], [], False

@@ -1,5 +1,6 @@
 """The watcher's decisions, with time and the ROS graph supplied by the test."""
 
+from lox_command_watch.discovery import Origin
 from lox_command_watch.engine import Endpoint, Engine
 from lox_command_watch.policy import parse_policy
 
@@ -21,7 +22,9 @@ class Sim:
                 }
             ),
             wall=lambda t: t,
+            origin=lambda gid: self.origins.get(gid),
         )
+        self.origins = {}
         self.t, self.pubs, self.subs, self.speed, self.out = 100.0, {"ok1": OK}, 1, 0.0, []
 
     def run(self, seconds):
@@ -260,8 +263,11 @@ def test_publisher_that_leaves_before_naming_itself_is_noted_while_an_approved_o
     del s.pubs["fast"]
     out = s.run(1)
     s.pubs["ok2"] = OK
-    out += s.run(10)
-    assert [(x["kind"], x["topic"], x["endpoint"]) for x in out] == [("note", "/cmd_vel", "fast")]
+    out += s.run(15)
+    assert [(x["kind"], x["topic"], x["endpoint"]) for x in out] == [
+        ("note", "/cmd_vel", "fast"),
+        ("note", "/cmd_vel", "ok2"),  # and the restart itself
+    ]
 
 
 def test_unnamed_publisher_that_leaves_beside_every_approved_one_is_a_finding():
@@ -291,9 +297,9 @@ def test_every_other_finding_has_high_confidence():
     s = warm()
     s.run(40)
     s.pubs.update(bad="/rogue", raw=None, fake=OK)
-    out = s.run(35)
+    out = s.findings(35)
     s.pubs = {"ok1": OK}
-    out += s.run(10)
+    out += s.findings(10)
     assert {(x["rule"], x["confidence"]) for x in out} == {
         ("unapproved_publisher", "high"),
         ("unidentified_publisher", "high"),
@@ -334,9 +340,9 @@ def test_known_false_alarm_when_a_crashed_nodes_new_copy_dies_unnamed_has_low_co
     out = s.run(18)
     del s.pubs["ok1"]  # the lease of the killed one ends
     out += s.run(40)
-    assert [(x["kind"], x["event"], x["rule"], x["confidence"]) for x in out] == [
-        ("finding", "opened", "unidentified_publisher", "low"),
-        ("finding", "closed", "unidentified_publisher", "low"),
+    assert [(x["event"], x["rule"], x["confidence"]) for x in out if x["kind"] == "finding"] == [
+        ("opened", "unidentified_publisher", "low"),
+        ("closed", "unidentified_publisher", "low"),
     ]
     assert "an approved node's replacement that died right after a crash" in out[0]["message"]
 
@@ -348,7 +354,7 @@ def test_crash_restart_whose_new_copy_is_named_before_it_dies_is_quiet():
     s.pubs["copy"] = OK
     s.run(0.3)
     del s.pubs["copy"]
-    assert s.run(18) == []
+    assert s.findings(18) == []
 
 
 def test_unidentified_finding_does_not_also_leave_a_note():
@@ -357,3 +363,140 @@ def test_unidentified_finding_does_not_also_leave_a_note():
     s.run(5)
     del s.pubs["raw"]
     assert [x["kind"] for x in s.run(10)] == ["finding"]
+
+
+def restart(where, away=1.0, network=None, usual="10.0.0.5", goodbye=True, **settings):
+    """The approved node leaves and a new publisher with its name comes from ``where``. Returns the simulation."""
+    s = Sim(**settings)
+    s.origins["ok1"] = Origin({usual}, network)
+    s.run(5)
+    s.origins["ok1"].goodbye = goodbye
+    del s.pubs["ok1"]
+    s.run(away)
+    s.pubs["new"] = OK
+    if where:
+        s.origins["new"] = Origin({where}, network)
+    return s
+
+
+def test_restart_on_the_same_machine_is_only_noted():
+    for goodbye, left in ((True, "said_goodbye"), (False, "went_silent")):
+        s = restart("10.0.0.5", goodbye=goodbye)
+        out = s.run(60)
+        assert [x["kind"] for x in out] == ["note"]
+        assert out[0]["replacement"] == {
+            "addresses": ["10.0.0.5"],
+            "usual_addresses": ["10.0.0.5"],
+            "previous_endpoint": "ok1",
+            "previous": left,
+            "seconds_away": 1.1,
+        }
+
+
+def test_an_approved_name_that_moves_to_another_machine_is_reported_at_once():
+    s = restart("10.0.0.9", goodbye=False)
+    f = s.findings(0.1)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "high"
+    assert "low_confidence_reason" not in f[0]
+    assert "from another address (10.0.0.9; before, 10.0.0.5)" in f[0]["message"]
+    assert f[0]["replacement"]["previous"] == "went_silent"
+    assert s.findings(60) == []  # one finding while it stays
+    del s.pubs["new"]
+    s.pubs["ok2"], s.origins["ok2"] = OK, Origin({"10.0.0.5"})
+    assert events(s.findings(10)) == [("closed", "replaced_publisher")]  # the real one is not reported
+
+
+def test_takeover_right_after_a_kill_while_the_killed_one_is_still_listed():
+    s = warm()
+    s.origins["ok1"] = Origin({"10.0.0.5"})
+    s.run(5)
+    s.pubs["new"], s.origins["new"] = OK, Origin({"10.0.0.9"})
+    f = s.findings(1)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "high"
+    assert f[0]["replacement"]["previous"] == "is_still_listed"
+
+
+def test_a_swap_inside_one_container_network_has_low_confidence():
+    s = restart("10.0.0.9", network="10.0.0.0/28")
+    f = s.findings(1)[0]
+    assert (f["rule"], f["confidence"]) == ("replaced_publisher", "low")
+    assert f["low_confidence_reason"] == "containers on one network can swap addresses when several restart"
+    assert f["message"].startswith("r1: LOW CONFIDENCE: a new publisher named /collision_monitor, from another")
+
+
+def test_a_late_return_has_low_confidence_unless_the_whole_robot_was_away():
+    f = restart("10.0.0.5", away=90).findings(1)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "low"
+    assert "after the name was away for 90 s" in f[0]["message"]
+    s = restart("10.0.0.5", away=0)
+    s.pubs, s.subs = {}, 0
+    s.run(90)
+    s.pubs, s.subs = {"new": OK}, 1
+    assert s.findings(30) == []
+
+
+def test_a_late_return_from_another_machine_has_high_confidence():
+    f = restart("10.0.0.9", away=90).findings(1)[0]
+    assert f["confidence"] == "high" and "another address" in f["message"] and "away for 90 s" in f["message"]
+
+
+def test_a_replacement_that_shows_no_address_has_low_confidence_after_a_while():
+    s = restart(None)
+    assert s.findings(9) == []
+    f = s.findings(3)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "low"
+
+
+def test_the_usual_address_can_be_learnt_late_and_several_machines_can_share_a_name():
+    s = warm(count=2)
+    s.run(20)
+    s.origins["ok1"] = Origin({"10.0.0.5"})  # its announcement was lost until now
+    s.run(1)
+    s.pubs["ok2"], s.origins["ok2"] = OK, Origin({"10.0.0.6"})
+    assert s.findings(40) == []
+    del s.pubs["ok2"]
+    s.pubs["new"], s.origins["new"] = OK, Origin({"10.0.0.7"})
+    assert events(s.findings(1)) == [("opened", "replaced_publisher")]
+
+
+def test_machine_with_several_addresses_matches_by_any_of_them():
+    s = restart("10.0.0.5")
+    s.origins["new"].where.add("192.168.1.2")
+    assert s.findings(30) == []
+
+
+def killed_before_its_address_was_heard(old="ok1", new="new"):
+    """The real one dies seconds after the watcher started, and a program on another machine takes its name."""
+    s = Sim()
+    s.pubs = {old: OK}
+    s.run(2)
+    s.pubs = {new: OK}
+    s.origins[new] = Origin({"10.0.0.9"})
+    return s
+
+
+def test_a_taker_does_not_become_the_usual_one_unnoticed():
+    """Found in a measurement under heavy load: the taker was only noted, and then the real one was reported."""
+    s = killed_before_its_address_was_heard()
+    f = s.findings(1)
+    assert events(f) == [("opened", "replaced_publisher")] and f[0]["confidence"] == "low"
+    assert f[0]["low_confidence_reason"] == "the first program of this name was gone before its address was known"
+    s.pubs, s.origins["ok2"] = {"ok2": OK}, Origin({"10.0.0.5"})
+    back = s.findings(1)  # we cannot know which of the two is the real one, so this is not high either
+    assert [f["confidence"] for f in back] == [] or {f["confidence"] for f in back} == {"low"}
+
+
+def test_an_early_restart_on_the_same_machine_is_quiet_with_fast_dds():
+    s = killed_before_its_address_was_heard("010f32a71c00b057" + "0" * 16, "010f32a73a0027e2" + "0" * 16)
+    s.pubs["010f32a71c00b057" + "0" * 16] = OK  # the killed one stays listed for a while
+    assert s.findings(30) == []
+    s.pubs, s.origins["bad"] = {"bad": OK}, Origin({"10.0.0.7"})
+    assert [f["confidence"] for f in s.findings(1)] == ["high"]
+
+
+def test_a_replacement_that_leaves_before_its_address_is_known_is_noted():
+    s = restart(None)
+    s.run(1)
+    del s.pubs["new"]
+    out = s.run(1)
+    assert [x["kind"] for x in out] == ["note"] and "left before its address was known" in out[0]["message"]
