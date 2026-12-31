@@ -59,6 +59,7 @@ of Release Proof need `docker pull registry:2` first, or they skip themselves. I
 uv run ruff check
 uv run ruff format --check
 actionlint
+scripts/check_tree.sh
 ```
 
 **Agent skill.** `plugin/` is what Claude Code and Codex install, from the same `SKILL.md`. If you change a command, an option, a rule or a
@@ -71,7 +72,7 @@ its `plugin.json` files, or people keep the old copy. `python3 scripts/build_cod
 |---|---|
 | `quality-gate` | Passes only if all tests, demos and package builds in `ci.yaml` pass |
 | `ruff` | Lint and format of the Python code |
-| `workflows` | actionlint |
+| `workflows` | actionlint, and `scripts/check_tree.sh`: no keys, no paths of a Mac's home folder, licence copies the same |
 | `pip-audit` | Fails if the change adds a dependency version with a published security advisory |
 
 ## Releases (maintainers)
